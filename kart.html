@@ -756,8 +756,8 @@ function update(dt) {
   }
   const lap = 1 + Math.floor(me.d / LAP);
   stands.forEach((at, k) => {
-    if (k % 2 === 0 && before < at - 14 && now >= at - 14) {
-      const words = TAUNTS[(k / 2 + (lap - 1) * 3 + heckle) % TAUNTS.length];   // fresh lines every lap
+    if ((k === 0 || k === 3) && before < at - 14 && now >= at - 14) {   // two shouts a lap
+      const words = TAUNTS[((lap - 1) * 2 + (k ? 1 : 0) + heckle) % TAUNTS.length];   // new ones each lap
       if (words === 'I just farted!') sfx.fart();
       say(words);
     }
