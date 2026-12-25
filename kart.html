@@ -157,10 +157,12 @@ const gonggongAt = stretch(200, 0);
 const erisAt = stretch(200, 0);
 const sednaAt = stretch(200, 0);
 const oortAt = zone('oort', 760, 0);             // the Oort cloud, far beyond everything
-// Faster than light to another solar system, into its star, and through a portal home.
-const FTL = 960, ftlAt = zone('ftl', FTL, 0);
-const farAt = zone('farstar', 240, 0);
-const coreAt = zone('core', 220, 0);
+// Faster than light out of the galaxy, past a black hole, and home through a wormhole.
+const FTL = 1200, ftlAt = zone('ftl', FTL, 0);
+const holeAt = zone('hole', 260, 0), pullAt = holeAt + 150;     // from pullAt the road is gone
+for (let i = pullAt + 20; i < holeAt + 260; i++) track[i].gap = true;
+const wormAt = zone('worm', 420, 0);
+corks.push({at: wormAt + 80, dir: 1}, {at: wormAt + 240, dir: -1});
 const sunAt = stretch(340, 0), sunIn = sunAt + 180;   // ...and drives into the Sun
 
 // Ramps that only cover part of the road: bonus jumps on Jupiter, slippery ones on Uranus.
@@ -718,21 +720,6 @@ function takeFork() {                             // lean left or right of the m
 
 // Makemake's shortcut: a small ring by one edge that drifts about. Hit it and you blast
 // through a star. Its colour and size change from race to race.
-// Real kinds of star: name, colour, pale glow, smallest and biggest drawn size.
-// Sizes keep the real order but are squeezed to fit on screen.
-const STARS = [
-  ['WHITE DWARF',     '#dbe6ff', '#ffffff', .35, .45],
-  ['RED DWARF',       '#ff5a36', '#ffb199', .48, .62],
-  ['ORANGE DWARF',    '#ff9a3c', '#ffd2a1', .68, .8],
-  ['YELLOW DWARF',    '#ffd83a', '#fff6c2', .84, .96],
-  ['WHITE STAR',      '#cfdcff', '#ffffff', 1,   1.14],
-  ['BLUE GIANT',      '#4f9dff', '#d4ecff', 1.2, 1.35],
-  ['ORANGE GIANT',    '#ff8a1f', '#ffc98a', 1.3, 1.45],
-  ['BLUE SUPERGIANT', '#6f8cff', '#e4ebff', 1.48, 1.6],
-  ['RED SUPERGIANT',  '#e8321f', '#ff9a7a', 1.62, 1.75],
-];
-const star = () => STARS[sky % STARS.length];
-const starSize = () => { const [,,, low, high] = star(); return low + (high - low) * (Math.floor(sky / STARS.length) % 10) / 9; };
 // How fast time and distance go for a kart: faster than light, comet surfing, or Sedna's slow motion.
 const warp = r => inStretch(r.d, ftlAt, FTL) ? 4 : r.surf ? 2 : inStretch(r.d, sednaAt, 200) ? .6 : 1;
 
@@ -930,7 +917,9 @@ function update(dt) {
   if (before < rockStart && now >= rockStart) sfx.rock();
   if (before < sunIn && now >= sunIn) sfx.heavy();
   if (inStretch(me.d, ftlAt, 40) && !inStretch(me.d - me.v * warp(me) * dt, ftlAt, 40)) { sfx.boost(); sfx.heavy(); me.flash = .5; }
-  if (before < coreAt && now >= coreAt) { sfx.heavy(); me.flash = .5; }
+  if (before < holeAt + 40 && now >= holeAt + 40) { sfx.heavy(); sfx.spin(); }
+  if (before < pullAt && now >= pullAt) { sfx.spin(); sfx.heavy(); }
+  if (before < wormAt && now >= wormAt) { sfx.boost(); sfx.jump(); me.flash = .9; }
   if (before < sunAt && now >= sunAt) { sfx.jump(); sfx.bells(); me.flash = .9; }
   me.flash = Math.max(0, (me.flash || 0) - dt);
   if (before < loopAt && now >= loopAt) { sfx.jump(); sfx.boost(); }
@@ -1263,37 +1252,66 @@ function santaFlyby() {
   }
 }
 // Deep inside the shortcut star.
-// Faster than light: every star smears into a streak, and another sun grows dead ahead.
+// A spiral galaxy seen from outside: our Milky Way.
+function galaxy(x, y, r, turn) {
+  const glow = g.createRadialGradient(x, y, 0, x, y, r * .5);
+  glow.addColorStop(0, 'rgba(255,240,200,.95)'); glow.addColorStop(.35, 'rgba(230,180,255,.4)'); glow.addColorStop(1, 'rgba(120,90,220,0)');
+  g.save(); g.translate(x, y); g.rotate(-.22); g.scale(1, .46); g.translate(-x, -y);
+  disc(glow, x, y, r * .5);
+  for (let i = 0; i < 720; i++) {
+    const arm = i % 4, t = (i >> 2) / 180, a = turn + arm * Math.PI / 2 + t * 4.4 + Math.sin(i * 91.7) * .24, far = r * (.1 + .9 * t) * (1 + Math.sin(i * 47.3) * .07);
+    g.globalAlpha = 1 - t * .55;
+    disc(['#ffffff', '#b9c8ff', '#e2b4ff', '#8fd8ff'][i % 7 % 4], x + Math.cos(a) * far, y + Math.sin(a) * far, clamp(r * .006, .8, 2.2) * (1 + i % 3 * .6));
+  }
+  g.globalAlpha = 1; g.restore();
+}
+// Faster than light: stars smear into streaks as the whole Milky Way drops away behind.
 function ftlView(here, horizon) {
-  const k = clamp((here - ftlAt) / FTL, 0, 1), power = clamp(Math.min(k * 8, (1 - k) * 8), .15, 1), now = performance.now() / 1000;
-  g.fillStyle = '#04031a'; g.fillRect(0, 0, W, H);
+  const k = clamp((here - ftlAt) / FTL, 0, 1), now = performance.now() / 1000;
+  const power = clamp(Math.min(k * 8, 1.15 - k), .1, 1), away = k * k * (3 - 2 * k);
+  g.fillStyle = '#04031a'; g.fillRect(-W, -H, W * 3, H * 3);
   g.lineCap = 'round';
-  for (let i = 0; i < 150; i++) {
-    const turn = i * 2.4, t = (now * (.9 + i % 5 * .2) + i * .137) % 1, from = 12 + t * t * Math.max(W, H), long = 8 + t * t * W * .5 * power;
-    g.strokeStyle = ['#ffffff', '#8fd8ff', '#b59bff'][i % 3]; g.lineWidth = .5 + t * 3;
+  for (let i = 0; i < 110; i++) {
+    const turn = i * 2.4, t = (now * (.9 + i % 5 * .2) + i * .137) % 1, from = 12 + t * t * Math.max(W, H), long = 6 + t * t * W * .45 * power;
+    g.strokeStyle = ['#ffffff', '#8fd8ff', '#b59bff'][i % 3]; g.lineWidth = .5 + t * 2.5;
     g.beginPath(); g.moveTo(W/2 + Math.cos(turn) * from, horizon + Math.sin(turn) * from);
     g.lineTo(W/2 + Math.cos(turn) * (from + long), horizon + Math.sin(turn) * (from + long)); g.stroke();
   }
-  const [, main, pale] = star(), r = H * (.008 + .06 * k * k) * starSize();
-  disc(main, W/2, horizon, r * 1.6); disc(pale, W/2, horizon, r);
+  galaxy(W * (.5 - .22 * away), horizon * (.75 - .25 * away), W * (1.25 - .99 * away), now * .08);
+  if (away > .55) { g.fillStyle = '#fff'; g.font = '700 15px system-ui'; g.textAlign = 'center'; g.fillText('THE MILKY WAY', W * .28, horizon * .9); }
 }
-// Another solar system: its star swells on the horizon until you drive right in.
-function farStarView(here, horizon) {
-  const [, main, pale] = star(), now = performance.now() / 1000;
-  const k = clamp((here - farAt) / (coreAt - farAt), 0, 1), r = H * (.08 + .34 * k) * starSize();
-  g.globalAlpha = .3; disc(main, W/2, horizon, r * 1.45 + Math.sin(now * 6) * 4); g.globalAlpha = 1;
-  disc(main, W/2, horizon, r); disc(pale, W/2, horizon, r * .7);
+// The black hole: a ring of fire round a perfectly dark middle.
+function blackHole(x, y, r) {
+  const now = performance.now() / 1000;
+  const flat = () => { for (const [size, color] of [[2.5, 'rgba(255,90,30,.35)'], [2, '#ff7b00'], [1.55, '#ffc53d'], [1.2, '#fff2c0']]) {
+    g.strokeStyle = color; g.lineWidth = r * .22; g.beginPath(); g.ellipse(x, y, r * size, r * size * .3, -.12, 0, 7); g.stroke(); } };
+  flat();
+  g.strokeStyle = 'rgba(255,190,90,.9)'; g.lineWidth = r * .2; g.beginPath(); g.arc(x, y, r * 1.18, 0, 7); g.stroke();   // light bent over the top
+  disc('#000', x, y, r);
+  g.save(); g.beginPath(); g.rect(x - r * 3, y + r * .1, r * 6, r * 2); g.clip(); flat(); g.restore();                     // near side of the disc
+  for (let i = 0; i < 24; i++) {                    // bits spiralling in
+    const t = 1 - (now * .5 + i * .137) % 1, a = i * 2.4 + (1 - t) * 6;
+    disc('#ffe29a', x + Math.cos(a) * r * (1 + t * 2.4), y + Math.sin(a) * r * (1 + t * 2.4) * .45, 1 + t * 3);
+  }
 }
-// Inside that star: boiling light all around.
-function coreView(horizon) {
-  const [, main, pale] = star(), now = performance.now() / 1000;
-  g.fillStyle = main; g.fillRect(0, 0, W, H);
-  g.strokeStyle = pale; g.lineCap = 'round';
-  for (let i = 0; i < 60; i++) {
-    const turn = i * 2.4 + Math.sin(now + i) * .2, t = (now * .9 + i * .137) % 1, from = H * .1 + t * W * .7;
-    g.lineWidth = 2 + t * 9; g.globalAlpha = .65 * (1 - t * .5);
-    g.beginPath(); g.moveTo(W/2 + Math.cos(turn) * from, horizon + Math.sin(turn) * from);
-    g.lineTo(W/2 + Math.cos(turn) * (from + 20 + t * 70), horizon + Math.sin(turn) * (from + 20 + t * 70)); g.stroke();
+function holeView(here, horizon) {
+  const k = clamp((here - holeAt) / (pullAt - holeAt), 0, 1), gulp = clamp((here - pullAt) / (wormAt - pullAt), 0, 1);
+  g.fillStyle = '#05030f'; g.fillRect(-W, -H, W * 3, H * 3);
+  for (let i = 0; i < 90; i++) {                    // starlight dragged round the hole
+    const a = i * 2.4 + performance.now() / 2500, far = H * .2 + (i * 71) % (W * .6);
+    g.strokeStyle = '#cfd8ff'; g.lineWidth = 1.5; g.beginPath(); g.arc(W/2, horizon * .8, far, a, a + .05 + k * .5 * H / far); g.stroke();
+  }
+  galaxy(W * .12, horizon * .35, W * .13, 0);
+  blackHole(W/2, horizon * .8, H * (.04 + .15 * k + .5 * gulp * gulp));
+}
+// Inside the wormhole: rings of colour rushing outward.
+function wormView(horizon) {
+  const now = performance.now() / 1000;
+  g.fillStyle = '#0a0620'; g.fillRect(-W, -H, W * 3, H * 3);
+  for (let i = 0; i < 16; i++) {
+    const t = (i / 16 + now * .55) % 1, r = 6 + t * t * Math.max(W, H);
+    g.strokeStyle = `hsl(${(i * 23 + now * 60) % 360}, 90%, 62%)`; g.lineWidth = 2 + t * t * 34; g.globalAlpha = .25 + t * .5;
+    g.beginPath(); g.ellipse(W/2 + Math.sin(now * 2 + t * 5) * t * 30, horizon, r, r * .8, now + t * 3, 0, 7); g.stroke();
   }
   g.globalAlpha = 1;
 }
@@ -1493,14 +1511,14 @@ function twisted(i, a, b, ta, tb) {
     return [q.x + dx * Math.cos(t) - dy * Math.sin(t), cy + dx * Math.sin(t) + dy * Math.cos(t)];
   };
   const strip = (color, l, r, up = 0, top = up) => face(color, [spin(a, ta, l, up), spin(a, ta, r, top), spin(b, tb, r, top), spin(b, tb, l, up)]);
-  const band = Math.floor(i / 4) % 2;
-  strip(band ? '#b06bff' : '#eef2ff', -1.1, 1.1);
+  const band = Math.floor(i / 4) % 2, worm = track[i].zone === 'worm', hue = `hsl(${i * 6 % 360}, 90%, 65%)`;
+  strip(worm ? hue : band ? '#b06bff' : '#eef2ff', -1.1, 1.1);
   strip(band ? '#3a3366' : '#453d78', -1, 1);
   if (!band) strip('#d9d2ff', -.02, .02);
   for (const side of [-1, 1]) strip(band ? '#7fe3ff' : '#b06bff', side * 1.1, side * 1.1, 0, 320);
   if (track[i].pad !== null) strip(i % 3 ? '#ffd23f' : '#ff7b00', track[i].pad - .28, track[i].pad + .28);
   if (i % 10 === 0) {                              // hoops round the tube show the twist
-    g.strokeStyle = 'rgba(127,227,255,.5)'; g.lineWidth = Math.max(1, a.w * .03);
+    g.strokeStyle = worm ? hue : 'rgba(127,227,255,.5)'; g.lineWidth = Math.max(1, a.w * .03);
     g.beginPath(); g.arc(a.x, a.y - a.w * 1.2, a.w * 1.75, 0, 7); g.stroke();
   }
 }
@@ -1589,6 +1607,13 @@ function draw() {
   const at = Math.floor(me.d / SEG), frac = (me.d / SEG) % 1;
   const mirrored = inStretch(me.d, orcusAt, 200);      // Orcus, the "anti-Pluto"
   if (mirrored) { g.translate(W, 0); g.scale(-1, 1); }
+  const grip = Math.sin(Math.PI * clamp(((me.d % LAP) / SEG - holeAt - 40) / 110, 0, 1));
+  if (grip > 0) {
+    const t = performance.now() / 1000;
+    g.translate(W/2, H/2);
+    g.transform(1 + .3 * grip * Math.sin(t * 7), .22 * grip * Math.sin(t * 5), .35 * grip * Math.sin(t * 6), 1 + .45 * grip * Math.sin(t * 9), 0, 0);
+    g.translate(-W/2, -H/2);
+  }
   const roll = rollAt(me.d / SEG);  // in a corkscrew the whole view rolls over
   if (roll) { g.translate(W/2, H * .55); g.rotate(roll); g.translate(-W/2, -H * .55); }
   // stars and a planet that drift as the road bends
@@ -1601,8 +1626,8 @@ function draw() {
   else if (zoneNow === 'gas') clouds(Math.min(1, (here - gasAt + 15) / 30, (gasAt + 230 - here) / 30));
   else if (zoneNow === 'hop') { disc('#c98f5a', W * .15, H * .85, H * .2); rockStream(horizon); }   // Jupiter, coming up
   else if (zoneNow === 'ftl') ftlView(here, horizon);
-  else if (zoneNow === 'farstar') farStarView(here, horizon);
-  else if (zoneNow === 'core') coreView(horizon);
+  else if (zoneNow === 'hole') holeView(here, horizon);
+  else if (zoneNow === 'worm') wormView(horizon);
   else if (zoneNow === 'kuiper' || zoneNow === 'oort') deepSpace(zoneNow === 'oort');
   else if (zoneNow === 'sun') sunView(here, horizon);
   else if (worldOf(Math.floor(me.d / SEG) % N)) worldView(WORLDS[worldOf(Math.floor(me.d / SEG) % N)], horizon);
@@ -1667,18 +1692,12 @@ function draw() {
       }
     }
     if (i === sunAt) portal(a.x, a.y - a.w * .9, a.w * 1.5);                  // inside the far star
-    if (i === coreAt && here < coreAt) {                        // the far star's doorway
-      for (const [size, color] of [[3.4, star()[1]], [2.3, star()[2]], [1.35, '#ffffff']]) {
-        g.fillStyle = color; g.beginPath(); g.arc(a.x, a.y, a.w * size, Math.PI, Math.PI * 2); g.fill();
-      }
-    }
-    if (s.zone === 'ftl' || s.zone === 'core') {                // a ribbon of light
-      const edge = s.zone === 'ftl' ? (band ? '#8fd8ff' : '#b59bff') : band ? '#ffffff' : star()[2];
-      quad(edge, a.x, a.y, a.w * 1.15, b.x, b.y, b.w * 1.15);
+    if (s.zone === 'ftl' || s.zone === 'hole') {                // a ribbon of light
+      quad(band ? '#8fd8ff' : '#b59bff', a.x, a.y, a.w * 1.15, b.x, b.y, b.w * 1.15);
       quad(band ? '#1d1746' : '#2a2150', a.x, a.y, a.w, b.x, b.y, b.w);
       continue;
     }
-    if (s.zone === 'kuiper') { twisted(i, a, b, rollAt(base + n) - roll, rollAt(base + n + 1) - roll); continue; }
+    if (s.zone === 'kuiper' || s.zone === 'worm') { twisted(i, a, b, rollAt(base + n) - roll, rollAt(base + n + 1) - roll); continue; }
     if (s.ramp) {                                  // sides of the raised ramp
       for (const side of [-1, 1])
         face('#2b7fb8', [[a.x + side * a.w * 1.1, ground[0]], [b.x + side * b.w * 1.1, ground[1]],
@@ -1924,7 +1943,7 @@ function draw() {
   things.sort((p, q) => q.rel - p.rel).forEach(o => o.paint());
 
   // falling snow (not inside the spaceship)
-  if (!track[at % N].ship && !['fork', 'sun', 'gas', 'hop', 'kuiper', 'oort', 'ftl', 'farstar', 'core'].includes(track[at % N].zone) && ['', 'uranus', 'neptune', 'earth', 'pluto'].includes(track[at % N].world)) {
+  if (!track[at % N].ship && !['fork', 'sun', 'gas', 'hop', 'kuiper', 'oort', 'ftl', 'hole', 'worm'].includes(track[at % N].zone) && ['', 'uranus', 'neptune', 'earth', 'pluto'].includes(track[at % N].world)) {
     const now = performance.now() / 1000;
     g.fillStyle = '#fff';
     for (let i = 0; i < 80; i++) {
@@ -1937,7 +1956,13 @@ function draw() {
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
   const my = H - H * .05 - ((airAt(me.d) + popHeight(me)) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
   if (me.surf) surfboard(W/2, my, pw * 1.9);
-  if (!me.ufo && (!me.held || HELD - me.held >= THROW))
+  const inHole = (me.d % LAP) / SEG, sucked = inHole < wormAt ? clamp((inHole - pullAt) / (wormAt - pullAt - 15), 0, 1) : 0;
+  if (sucked > 0) {                                // stretched like spaghetti, spinning into the dark
+    const y = my + (H * .34 - my) * sucked * sucked, size = 1 - .93 * sucked;
+    g.save(); g.translate(W/2 + Math.sin(sucked * 14) * W * .12 * (1 - sucked), y); g.rotate(sucked * sucked * 14);
+    g.scale(size * (1 - .4 * sucked), size * (1 + 1.6 * sucked)); g.translate(-W/2, -y);
+    kart(W/2, y, pw, me.color, 0, false, 'santa', false); g.restore();
+  } else if (!me.ufo && (!me.held || HELD - me.held >= THROW))
     tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - ((me.skid ? 0 : hop(me.spin)) + tossed(me)) * H * .25, pw, me.color,
        state === 'race' ? readInput().steer : 0, me.boost > 0 || warp(me) > 1, 'santa', heavyAt(me.d)), me.skid);
   if (me.fly) carry(W/2, my, pw);
@@ -1988,7 +2013,7 @@ function hud() {
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone, here2Ice = (me.d % LAP) / SEG;
   const slice = Math.floor(me.d / SEG) % N, world = track[slice].world;
   if (state === 'race' && zoneNow && !me.surf)
-    text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas: (me.d % LAP) / SEG > gasAt + 55 && (me.d % LAP) / SEG < gasAt + 200 ? 'HIT THE RAMPS FOR A SLAM BOOST!' : 'JUPITER: HEAVY GRAVITY!', fork: me.branch < 0 ? 'PLUTO' : 'HAUMEA', loop: 'CERES: LOOP-DE-LOOP!', sun: (me.d % LAP) / SEG < sunIn ? 'HOME! INTO OUR SUN!' : 'INSIDE THE SUN!', ftl: 'FASTER THAN LIGHT!', farstar: `ANOTHER SOLAR SYSTEM: ${star()[0]}`, core: 'FIND THE PORTAL HOME!', meteor:'⚠ METEOR SHOWER ⚠', ice: here2Ice < iceAt ? 'URANUS: WATCH THE ICE!' : 'NEPTUNE: DODGE THE ICE!', hop:'ASTEROID HOP!', kuiper:'KUIPER BELT: CORKSCREWS!', oort:'THE OORT CLOUD: DODGE THE COMETS'}[zoneNow], W/2, H * (zoneNow === 'loop' ? .18 : ['kuiper', 'oort', 'hop', 'ftl', 'farstar', 'core', 'sun'].includes(zoneNow) ? .2 : .52), 24);
+    text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas: (me.d % LAP) / SEG > gasAt + 55 && (me.d % LAP) / SEG < gasAt + 200 ? 'HIT THE RAMPS FOR A SLAM BOOST!' : 'JUPITER: HEAVY GRAVITY!', fork: me.branch < 0 ? 'PLUTO' : 'HAUMEA', loop: 'CERES: LOOP-DE-LOOP!', sun: (me.d % LAP) / SEG < sunIn ? 'HOME! INTO OUR SUN!' : 'INSIDE THE SUN!', ftl: 'LEAVING THE GALAXY!', hole: (me.d % LAP) / SEG < pullAt ? 'BLACK HOLE!' : 'HOLD ON!!!', worm: 'WORMHOLE HOME!', meteor:'⚠ METEOR SHOWER ⚠', ice: here2Ice < iceAt ? 'URANUS: WATCH THE ICE!' : 'NEPTUNE: DODGE THE ICE!', hop:'ASTEROID HOP!', kuiper:'KUIPER BELT: CORKSCREWS!', oort:'THE OORT CLOUD: DODGE THE COMETS'}[zoneNow], W/2, H * (zoneNow === 'loop' ? .18 : ['kuiper', 'oort', 'hop', 'ftl', 'hole', 'worm', 'sun'].includes(zoneNow) ? .2 : .52), 24);
   else if (state === 'race' && world && track[(slice - 60 + N) % N].world !== world) text(WORLDS[world].name, W/2, H * .2, 30);
   const toFork = forkAt - (me.d % LAP) / SEG;
   if (state === 'race' && toFork > 0 && toFork < 130) text('◀ PLUTO   PICK A ROAD   HAUMEA ▶', W/2, H * .52, 22);
