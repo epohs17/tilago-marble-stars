@@ -56,11 +56,11 @@ function stretch(length, curve, ship = false) {   // bends ease in and out
   return start;
 }
 // A jump: a ramp, then `air` slices of flight. rise = ramp height, peak = how high you soar.
-function ramp(length = 10, rise = 180, air = 60, peak = 1) {
+function ramp(length = 10, rise = 180, air = 60, peak = 1, drop = 0) {   // drop: when to plummet (0 to 1)
   const at = stretch(length, 0);
   for (let i = 0; i < length; i++)
     Object.assign(track[at + i], {ramp: true, e0: rise * i / length, e1: rise * (i + 1) / length});
-  jumps.push({start: at, at: at + length, rise: rise / 500, air, peak});
+  jumps.push({start: at, at: at + length, rise: rise / 500, air, peak, drop});
 }
 stretch(120, 0); const elfA = stretch(130, 2.5); stretch(60, 0);
 stretch(80, -7);  stretch(60, 0);                // sharp left
@@ -85,11 +85,15 @@ ramp(16, 450, 75, 1.5);                          // jump up to the planet
 const climbAt = zone('climb', 150, 0);           // up the side of the planet
 const ringAt  = zone('ring', 260, 2.5);          // all the way round on its rings
 const diveAt  = zone('dive', 100, 0);            // and back down
-ramp(22, 650, 120, 2);                           // leap off the planet...
+ramp(22, 650, 72, 2, .62);                           // leap off the planet...
 const gasAt   = zone('gas', 230, -1.5);          // ...into Jupiter's clouds
 stretch(20, 0);
-ramp(18, 330, 46, .8);                           // a heavy, low leap off Jupiter to the asteroids
+ramp(18, 330, 36, .8, .55);                          // a heavy, low leap off Jupiter to the asteroids
 const hopAt = track.length;
+const bonus = [{at: gasAt + 90, x: -.5}, {at: gasAt + 140, x: .5}, {at: gasAt + 190, x: 0}];
+const WEDGE = 10, POP = .75;                     // ramp length in slices, seconds in the air
+for (const q of bonus)
+  for (let i = 0; i < WEDGE; i++) track[q.at + i].wedge = {x: q.x, e0: 320 * i / WEDGE, e1: 320 * (i + 1) / WEDGE};
 for (let k = 0; k < 3; k++) { stretch(105, 0); ramp(10, 300, 60, 1.1); }
 stretch(100, 0);
 const hopEnd = track.length;
@@ -184,12 +188,18 @@ function tiltAt(d) {
   return Math.max(fade(climbAt, 150), fade(diveAt, 100) * .6);
 }
 // How high off the road you are (0 = on the ground), on a ramp or in the air.
+// Up and over until `drop`, then straight down, faster and faster.
+function plunge(t, from, peak, drop) {
+  if (t < drop) return from + peak * Math.sin(Math.PI / 2 * t / drop);
+  return (from + peak) * (1 - ((t - drop) / (1 - drop)) ** 2);
+}
 function airAt(d) {
   const at = (d % LAP) / SEG;
   for (const j of jumps) {
     if (at >= j.start && at < j.at) return j.rise * (at - j.start) / (j.at - j.start);
     if (at >= j.at && at < j.at + j.air) {
       const t = (at - j.at) / j.air;
+      if (j.drop) return plunge(t, j.rise, j.peak, j.drop);
       return j.rise * (1 - t) + j.peak * Math.sin(Math.PI * t);
     }
   }
@@ -201,7 +211,7 @@ const flyingAt = d => jumps.some(j => (d % LAP) / SEG >= j.at && (d % LAP) / SEG
 // ---------- racers ----------
 let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0, heckle = 0;
 function lineUp() {
-  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, branch: 0};
+  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, branch: 0, pop: 0, shake: 0};
   rivals = [
     {name:'Zorp',  color:'#2e9bff', d: 500,  x:-.55, lane:-.55, skill:.95, v:0},
     {name:'Beeper',color:'#ffa62b', d: 900,  x: .55, lane: .55, skill:.99, v:0},
@@ -280,6 +290,7 @@ const sfx = {
   boom:   () => { noise(200, 50, .5, .5); tone(110, 35, .4, 'sine', .3); },
   heavy:  () => { tone(220, 45, 1.3, 'sine', .4); noise(250, 60, 1.2, .5); },
   burn:   () => { noise(900, 300, .9, .45); tone(130, 70, .7, 'sawtooth', .12); },
+  slam:   () => { tone(120, 30, .45, 'sine', .5); noise(400, 60, .4, .6); },
   slip:   () => { noise(3000, 900, .9, .3); tone(900, 250, 1, 'triangle', .12); },
   spin:   () => tone(300, 1100, .9, 'sawtooth', .07),
   laugh:  () => [900, 1150, 850, 1050, 780, 950].forEach((f, i) => tone(f, f * 1.25, .08, 'triangle', .18, i * .11)),
@@ -370,6 +381,8 @@ function fire(r, dt) {
 // Comet scoops you up, carries you over the track and lets go with a burst of speed.
 const FLY = 3, CARRY = 130;                      // seconds, slices
 const cometX = () => Math.sin(clock * 1.5) * .6;
+// Height of a hop off a bonus ramp.
+const popHeight = r => r.pop ? plunge(1 - r.pop / POP, .35, 1.3, .65) : 0;
 const flyHeight = r => r.fly ? Math.min(1, (FLY - r.fly) * 2, r.fly * 2) * 2.2 : 0;
 function comet(r, dt) {
   const near = r === me || Math.abs(r.d - me.d) < 60 * SEG;
@@ -455,7 +468,8 @@ function update(dt) {
   const input = readInput();
   const seg = track[Math.floor(me.d / SEG) % N];
 
-  const flying = flyingAt(me.d);
+  const flying = flyingAt(me.d) || me.pop > 0;
+  me.shake = Math.max(0, me.shake - dt);
   me.spin = Math.max(0, me.spin - dt); me.safe = Math.max(0, me.safe - dt);
   if (!me.safe && !flying && !me.fly && struck(me.d, me.x)) {
     me.spin = 1.3; me.safe = 2.5; me.v *= .6; me.boost = 0; sfx.boom(); sfx.spin();
@@ -501,14 +515,25 @@ function update(dt) {
     if (!me.scrape) { me.v *= .9; sfx.boing(); me.scrape = .35; }
   }
   me.d += me.v * dt;
+  if (me.pop) {                                     // coming down from a bonus ramp
+    me.pop = Math.max(0, me.pop - dt);
+    if (!me.pop) { sfx.slam(); me.shake = .4; me.boost = Math.max(me.boost, 1.2); }
+  } else {
+    const lip = ((me.d % LAP) / SEG), prev = lip - me.v * dt / SEG;
+    for (const q of bonus)
+      if (prev < q.at + WEDGE && lip >= q.at + WEDGE && Math.abs(me.x - q.x) < .34 && !me.spin) { me.pop = POP; sfx.jump(); }
+  }
   takeFork();
   if (fire(me, dt)) { me.boost = 0; sfx.burn(); sfx.spin(); }
   yeti(me, dt);
   saucer(me, dt);
   comet(me, dt);
   me.sky += seg.curve * pace * dt * 40;              // sky swings as you turn
-  if (flying && !flyingAt(me.d)) sfx.land();
-  else if (!flying && flyingAt(me.d)) sfx.jump();
+  if (flyingAt(me.d - me.v * dt) && !flyingAt(me.d)) {
+    sfx.land();
+    if (heavyAt(me.d - me.v * dt)) { sfx.slam(); me.shake = .4; }
+  }
+  else if (!flyingAt(me.d - me.v * dt) && flyingAt(me.d)) sfx.jump();
   const before = ((me.d - me.v * dt) % LAP) / SEG, now = (me.d % LAP) / SEG;
   if (before < rockStart && now >= rockStart) sfx.rock();
   if (before < sunIn && now >= sunIn) sfx.heavy();
@@ -545,7 +570,7 @@ function update(dt) {
     yeti(r, dt);
     saucer(r, dt);
     comet(r, dt);
-    if (!me.held && !r.held && !me.ufo && !r.ufo && !me.fly && !r.fly && !flyingAt(me.d) && Math.abs(r.d - me.d) < 260 && r.branch === me.branch && Math.abs(lateral(r) - lateral(me)) < .24) {
+    if (!me.held && !r.held && !me.ufo && !r.ufo && !me.fly && !r.fly && !flyingAt(me.d) && !me.pop && Math.abs(r.d - me.d) < 260 && r.branch === me.branch && Math.abs(lateral(r) - lateral(me)) < .24) {
       const push = lateral(me) >= lateral(r) ? 1 : -1;
       me.x += push * dt * 2.5;
       if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; sfx.bump(); }
@@ -844,6 +869,8 @@ function boulder(i, t, a, b, deck) {
 }
 function draw() {
   g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
+  g.save();                                        // a hard landing rattles the screen
+  if (me.shake) g.translate(Math.sin(me.shake * 90) * me.shake * 18, Math.cos(me.shake * 70) * me.shake * 26);
   const tip = tiltAt(me.d), horizon = H * (.5 - .4 * tip), zoneNow = track[Math.floor(me.d / SEG) % N].zone;
   const at = Math.floor(me.d / SEG), frac = (me.d / SEG) % 1;
   // stars and a planet that drift as the road bends
@@ -870,7 +897,7 @@ function draw() {
   }
 
   // project the road slices ahead of the camera
-  const air = airAt(me.d) + flyHeight(me), camY = CAMH + air * 500;
+  const air = airAt(me.d) + popHeight(me) + flyHeight(me), camY = CAMH + air * 500;
   const camZ = me.d - CAMH * DEPTH, base = Math.floor(camZ / SEG);
   const part = camZ / SEG - base, pts = [];
   let bend = 0, step = -track[((base % N) + N) % N].curve * part;
@@ -929,6 +956,13 @@ function draw() {
     if (s.ice) {                                   // glossy slick with a glint
       quad('#bff6ff', a.x + s.ice.x * a.w, deck.a.y, a.w * s.ice.w, b.x + s.ice.x * b.w, deck.b.y, b.w * s.ice.w);
       quad('#fff', a.x + (s.ice.x - s.ice.w * .4) * a.w, deck.a.y, a.w * s.ice.w * .12, b.x + (s.ice.x - s.ice.w * .4) * b.w, deck.b.y, b.w * s.ice.w * .12);
+    }
+    if (s.wedge) {                                 // bonus ramp: a raised wedge on part of the road
+      const {x, e0, e1} = s.wedge, wide = .32;
+      const l = q => q.x + (x - wide) * q.w, r = q => q.x + (x + wide) * q.w, ya = a.y - a.up * e0, yb = b.y - b.up * e1;
+      face('#b02a1e', [[l(a), a.y], [l(b), b.y], [l(b), yb], [l(a), ya]]);
+      face('#b02a1e', [[r(a), a.y], [r(b), b.y], [r(b), yb], [r(a), ya]]);
+      face(i % 4 < 2 ? '#ffd23f' : '#ff4d2e', [[l(a), ya], [r(a), ya], [r(b), yb], [l(b), yb]]);
     }
     if (s.pad !== null)
       quad(i % 3 ? '#ffd23f' : '#ff7b00', a.x + s.pad * a.w, deck.a.y, a.w * .28, b.x + s.pad * b.w, deck.b.y, b.w * .28);
@@ -1097,11 +1131,12 @@ function draw() {
 
   const pw = W * kartSize() * (1 - .15 * tip);
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
-  const my = H - H * .05 - (airAt(me.d) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
+  const my = H - H * .05 - ((airAt(me.d) + popHeight(me)) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
   if (!me.ufo && (!me.held || HELD - me.held >= THROW))
     tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - ((me.skid ? 0 : hop(me.spin)) + tossed(me)) * H * .25, pw, '#39d353',
        state === 'race' ? readInput().steer : 0, me.boost > 0, 'santa', heavyAt(me.d)), me.skid);
   if (me.fly) carry(W/2, my, pw);
+  g.restore();
   hud();
 }
 
@@ -1125,7 +1160,7 @@ function hud() {
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone;
   const slice = Math.floor(me.d / SEG) % N, world = track[slice].world;
   if (state === 'race' && zoneNow)
-    text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas:'JUPITER: HEAVY GRAVITY!', fork: me.branch < 0 ? 'ERIS' : 'HAUMEA', sun: (me.d % LAP) / SEG < sunIn ? 'INTO THE SUN!' : 'INSIDE THE SUN!', meteor:'⚠ METEOR SHOWER ⚠', ice:'NEPTUNE: DODGE THE ICE!', hop:'ASTEROID HOP!'}[zoneNow], W/2, H * .52, 24);
+    text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas: (me.d % LAP) / SEG > gasAt + 55 && (me.d % LAP) / SEG < gasAt + 200 ? 'HIT THE RAMPS FOR A SLAM BOOST!' : 'JUPITER: HEAVY GRAVITY!', fork: me.branch < 0 ? 'ERIS' : 'HAUMEA', sun: (me.d % LAP) / SEG < sunIn ? 'INTO THE SUN!' : 'INSIDE THE SUN!', meteor:'⚠ METEOR SHOWER ⚠', ice:'NEPTUNE: DODGE THE ICE!', hop:'ASTEROID HOP!'}[zoneNow], W/2, H * .52, 24);
   else if (state === 'race' && world && track[(slice - 60 + N) % N].world !== world) text(WORLDS[world].name, W/2, H * .2, 30);
   const toFork = forkAt - (me.d % LAP) / SEG;
   if (state === 'race' && toFork > 0 && toFork < 130) text('◀ ERIS   PICK A ROAD   HAUMEA ▶', W/2, H * .52, 22);
