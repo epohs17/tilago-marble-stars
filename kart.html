@@ -93,7 +93,7 @@ stretch(100, -3); stretch(40, 0);
 // 3. Earth: blast off through a spaceship and an asteroid, then Christmas at the snowy North Pole
 const earthAt = track.length; ramp();
 const shipStart = stretch(90, 0, true); stretch(110, 2, true); stretch(100, -2, true); stretch(50, 0, true);
-stretch(50, 0);
+const forestAt = stretch(300, 0);                // a drive through the woods
 ramp(30, 800, 130, 2);                           // BIG jump, straight through an asteroid
 const rockStart = stretch(130, 0) + 55;
 for (let k = 0; k < 6; k++) track[rockStart + k * 4].rock = k + 1;
@@ -157,7 +157,7 @@ const gonggongAt = stretch(200, 0);
 const erisAt = stretch(200, 0);
 const gateAt = mkAt + 120;                     // the way into the star shortcut
 const sednaAt = stretch(200, 0);
-const oortAt = zone('oort', 460, 0);             // the Oort cloud, far beyond everything
+const oortAt = zone('oort', 760, 0);             // the Oort cloud, far beyond everything
 const sunAt = stretch(340, 0), sunIn = sunAt + 180;   // ...and drives into the Sun
 
 // Ramps that only cover part of the road: bonus jumps on Jupiter, slippery ones on Uranus.
@@ -180,7 +180,7 @@ const N = track.length, LAP = N * SEG;
 [[60,0],[230,.45],[venusAt+330,-.45],[shipStart+130,.4],[shipStart+260,-.4],[N-190,0],...corks.map((c, k) => [c.at + 55, k % 2 ? .35 : -.35]), [orcusAt + 60, -.4], [orcusAt + 130, .4]]
   .forEach(([at, x]) => { for (let i = 0; i < 9; i++) track[(at + i) % N].pad = x; });
 // Icy comet chunks in the Oort cloud: steer between them.
-const chunks = [-.45, .4, 0, -.55, .5, -.1, .3, -.35, .55, .05].map((x, k) => ({at: oortAt + 60 + k * 36, x, hit: -1}));
+const chunks = [-.45, .4, 0, -.55, .5, -.1, .3, -.35, .55, .05, -.5, .45, -.15, .3, -.4, .55, 0, -.3].map((x, k) => ({at: oortAt + 60 + k * 36, x, hit: -1}));
 // Special tricks far from the Sun.
 const surfAt = oortAt + 90, SURF = 2.6;          // grab a comet's tail and ride it
 const surfX = () => Math.sin(clock * 1.3) * .5;
@@ -188,6 +188,18 @@ const waves = [50, 105, 160].map((at, i) => ({at: gonggongAt + at, i, hit: -1}))
 const waveX = i => Math.sin(clock * 1.7 + i * 2.1) * .7;
 const hoopX = () => sky % 2 ? .4 : -.4;          // Quaoar's ring, hanging in mid-air
 const inStretch = (d, from, length) => { const at = (d % LAP) / SEG; return at >= from && at < from + length; };
+// Trees and animals beside the road on Earth, green at first and then snowy.
+const scenery = [];
+for (let at = earthAt + 6, n = 0; at < marsAt - 20; at += 6, n++) {
+  if (track[at].ship || (at > rockStart - 8 && at < rockStart + 28)) continue;
+  const snowy = at >= cometAt - 70, side = n % 2 ? 1 : -1, x = side * (1.6 + (n * .618 % 1) * 1.6);
+  const animals = snowy ? ['polarbear', 'bunny', 'fox', 'deer'] : ['deer', 'giraffe', 'elephant', 'bear', 'bunny', 'fox'];
+  scenery.push({at, x, snowy, kind: n % 3 === 2 ? animals[(n / 3 | 0) % animals.length] : snowy || n % 2 ? 'pine' : 'tree'});
+}
+// Asteroids all around the belt, beside and above the road.
+const belt = [];
+for (let at = hopAt - 30, n = 0; at < hopEnd + 20; at += 3, n++)
+  belt.push({at, x: (n % 2 ? 1 : -1) * (1.5 + (n * .618 % 1) * 4.5), high: (n * .377 % 1) * 3200, size: .07 + (n * .531 % 1) * .24, spin: n});
 // Santa flies over twice a lap and scatters candy along the road. Grab it for a boost.
 const santas = [cometAt + 40, plutoAt + 40];
 const candies = santas.flatMap(from => [-.45, .1, .5, -.1, -.55, .3].map((x, i) => ({at: from + i * 18, x, got: -1})));
@@ -1482,6 +1494,62 @@ function waveCrest(x, y, w) {
   for (const [dx, dy, r] of [[-.02, .36, .06], [.1, .37, .07], [.2, .32, .055], [.27, .25, .035], [-.3, .03, .05], [.32, .04, .05]])
     disc('#eafaff', x + dx * w, y - dy * w - bob, w * r);
 }
+// Simple trees and animals. (x, y) is where they stand, s their size.
+function creature(kind, x, y, s, snowy, left) {
+  const oval = (color, dx, dy, rx, ry) => { g.fillStyle = color; g.beginPath(); g.ellipse(x + dx * s, y - dy * s, rx * s, ry * s, 0, 0, 7); g.fill(); };
+  const box = (color, dx, dy, w, h) => { g.fillStyle = color; g.fillRect(x + (dx - w / 2) * s, y - dy * s, w * s, h * s); };
+  const dot = (color, dx, dy, r) => disc(color, x + dx * s, y - dy * s, r * s);
+  const tri = (color, pts) => face(color, pts.map(([dx, dy]) => [x + dx * s, y - dy * s]));
+  const f = left ? -1 : 1;                             // face towards the road
+  if (kind === 'pine') {
+    box('#6b4a2f', 0, .6, .3, .6);
+    for (const [base, wide, tall] of [[.5, 1, 1.3], [1.2, .8, 1.2], [1.9, .6, 1.1]]) {
+      tri('#1f6b3f', [[-wide, base], [wide, base], [0, base + tall]]);
+      if (snowy) tri('#f4f8ff', [[-wide * .45, base + tall * .55], [wide * .45, base + tall * .55], [0, base + tall]]);
+    }
+  } else if (kind === 'tree') {
+    box('#7a5233', 0, 1.4, .34, 1.4);
+    for (const [dx, dy, r] of [[-.6, 1.8, .7], [.6, 1.8, .7], [0, 2.4, .85]]) dot('#2e8b43', dx, dy, r);
+    for (const [dx, dy] of [[-.5, 2], [.4, 2.5], [.55, 1.65]]) dot('#e8413a', dx, dy, .14);
+  } else if (kind === 'deer' || kind === 'giraffe') {
+    const tall = kind === 'giraffe' ? 1.9 : .6, coat = kind === 'giraffe' ? '#e8b23a' : '#a9713f';
+    for (const dx of [-.6, -.25, .25, .6]) box(coat, dx, .9, .16, .9);
+    oval(coat, 0, 1.15, .85, .48);
+    tri(coat, [[f * .35, 1.2], [f * .75, 1.2], [f * .95, 1.4 + tall], [f * .65, 1.4 + tall]]);
+    oval(coat, f * .95, 1.5 + tall, .36, .25);
+    dot('#111', f * 1.02, 1.56 + tall, .06);
+    for (const dx of [.68, .9]) tri('#5c4030', [[f * dx, 1.7 + tall], [f * (dx + .08), 1.7 + tall], [f * (dx - .05), 2.15 + tall]]);
+    if (kind === 'giraffe') for (const [dx, dy] of [[-.35, 1.2], [.15, 1.05], [.35, 1.35], [.68, 2], [.78, 2.6]]) dot('#8a5a1e', f * dx, dy, .12);
+    else dot('#fff', -f * .85, 1.25, .16);
+  } else if (kind === 'elephant') {
+    for (const dx of [-.65, -.2, .25, .7]) box('#8b93a3', dx, .75, .32, .75);
+    oval('#9aa2b2', 0, 1.3, 1.1, .8); oval('#9aa2b2', f * 1, 1.65, .6, .55); oval('#7f879a', f * .72, 1.65, .34, .48);
+    tri('#9aa2b2', [[f * 1.35, 1.75], [f * 1.6, 1.55], [f * 1.85, .45], [f * 1.6, .45]]);
+    dot('#111', f * 1.18, 1.82, .08);
+  } else if (kind === 'bear' || kind === 'polarbear') {
+    const fur = kind === 'bear' ? '#6e4a32' : '#f4f6fb';
+    oval(fur, -.45, .25, .32, .28); oval(fur, .45, .25, .32, .28); oval(fur, 0, .9, .75, .75);
+    dot(fur, 0, 1.9, .5); dot(fur, -.38, 2.3, .18); dot(fur, .38, 2.3, .18); oval(kind === 'bear' ? '#c9a077' : '#dfe3ee', 0, 1.75, .25, .18);
+    dot('#111', -.18, 2.02, .07); dot('#111', .18, 2.02, .07); dot('#111', 0, 1.82, .08);
+  } else if (kind === 'bunny') {
+    const fur = snowy ? '#f4f6fb' : '#b59a84';
+    oval(fur, 0, .35, .45, .38); dot(fur, f * .3, .85, .28); oval(fur, f * .18, 1.3, .09, .34); oval(fur, f * .42, 1.3, .09, .34);
+    dot('#111', f * .4, .9, .05); dot('#fff', -f * .45, .4, .15);
+  } else {                                             // fox
+    for (const dx of [-.35, .35]) box('#3a2a24', dx, .4, .14, .4);
+    tri('#f08030', [[-f * .5, .55], [-f * 1.45, 1.05], [-f * .6, .85]]); dot('#fff', -f * 1.4, 1.03, .12);
+    oval('#f08030', 0, .6, .65, .32); dot('#f08030', f * .65, .9, .34);
+    tri('#f08030', [[f * .42, 1.1], [f * .6, 1.1], [f * .46, 1.5]]); tri('#f08030', [[f * .72, 1.12], [f * .92, 1.05], [f * .9, 1.45]]);
+    tri('#fff', [[f * .75, .95], [f * 1.2, .75], [f * .7, .65]]); dot('#111', f * .76, 1, .06); dot('#111', f * 1.18, .77, .07);
+  }
+}
+// Rushing through the belt: far-off rocks stream outward past you.
+function rockStream(horizon) {
+  for (let i = 0; i < 90; i++) {
+    const t = (i * .137 + me.d / 90000) % 1, angle = i * 2.4, far = t * t * Math.max(W, H);
+    rock(W / 2 + Math.cos(angle) * (far + W * .05), horizon + Math.sin(angle) * (far * .7 + H * .03), 1 + t * t * H * .045 * (1 + i % 3 * .4), i + me.d / 20000);
+  }
+}
 function draw() {
   g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
   if (nearLoop()) { loopScene(); return; }
@@ -1501,7 +1569,7 @@ function draw() {
   const here = (me.d % LAP) / SEG;
   if (zoneNow === 'climb' || zoneNow === 'dive') planetFace(horizon);
   else if (zoneNow === 'gas') clouds(Math.min(1, (here - gasAt + 15) / 30, (gasAt + 230 - here) / 30));
-  else if (zoneNow === 'hop') { disc('#c98f5a', W * .15, H * .85, H * .2); }   // Jupiter, coming up
+  else if (zoneNow === 'hop') { disc('#c98f5a', W * .15, H * .85, H * .2); rockStream(horizon); }   // Jupiter, coming up
   else if (me.star) starView(horizon);
   else if (zoneNow === 'kuiper' || zoneNow === 'oort') deepSpace(zoneNow === 'oort');
   else if (zoneNow === 'sun') sunView(here, horizon);
@@ -1780,6 +1848,11 @@ function draw() {
   }
   if (!me.star && !me.surf) for (const q of chunks) if (q.hit !== Math.floor((me.d + ahead(q.at * SEG)) / LAP))
     add(ahead(q.at * SEG), at => iceChunk(at.x + q.x * at.w, at.y, at.w * .13, clock));
+  if (!me.star) {
+    const near = o => { const rel = ahead(o.at * SEG); return rel > -500 && rel < DRAW * SEG ? rel : null; };
+    for (const o of scenery) { const rel = near(o); if (rel !== null) add(rel, at => creature(o.kind, at.x + o.x * at.w, at.y, at.w * .2, o.snowy, o.x > 0)); }
+    for (const o of belt) { const rel = near(o); if (rel !== null) add(rel, at => rock(at.x + o.x * at.w, at.y - o.high * at.up, at.w * o.size, o.spin + clock * (o.spin % 2 ? .6 : -.4))); }
+  }
   jets.forEach(j => add(ahead(j.at * SEG), at => {
     const root = at.x + j.side * 1.2 * at.w, now = performance.now() / 1000;
     disc('#5a1d0c', root, at.y - at.up * 250, at.w * .16);
