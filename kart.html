@@ -578,10 +578,10 @@ const gateX = () => gateSide() * (.65 + .08 * Math.sin(clock * 1.6));
 function shortcut(dt) {
   const before = ((me.d - me.v * (me.star ? STAR_SPEED : 1) * dt) % LAP) / SEG, now = (me.d % LAP) / SEG;
   if (!me.star && !me.fly && now >= gateAt && now < gateAt + 8 && Math.abs(me.x - gateX()) < .33) { me.star = 1; sfx.boost(); sfx.heavy(); }
-  else if (me.star && (now >= mkEnd || now < mkAt)) { me.star = 0; me.boost = Math.max(me.boost, 1); sfx.boost(); }
+  else if (me.star && now < mkAt) { me.star = 0; me.boost = Math.max(me.boost, 1); sfx.boost(); }   // out the far side, past the Sun
 }
-const STAR_SPEED = 1.55;
-const inMakemake = r => { const at = (r.d % LAP) / SEG; return at >= gateAt && at < mkEnd; };
+const STAR_SPEED = 2.5;
+const inMakemake = r => { const at = (r.d % LAP) / SEG; return at >= gateAt; };
 const otherRoute = r => (inMakemake(r) || inMakemake(me)) && !!r.star !== !!me.star;
 
 // Venus: streams of fire and magma burst in from the sides.
@@ -1308,12 +1308,12 @@ function draw() {
       }
       continue;
     }
-    if (i === sunIn && here < sunIn) {             // the Sun's blazing doorway
+    if (!me.star && i === sunIn && here < sunIn) {             // the Sun's blazing doorway
       for (const [size, color] of [[3.4,'#ff7b00'],[2.7,'#ffb320'],[2,'#ffe566'],[1.35,'#fff7c2']]) {
         g.fillStyle = color; g.beginPath(); g.arc(a.x, a.y, a.w * size, Math.PI, Math.PI * 2); g.fill();
       }
     }
-    if (me.star && i >= gateAt && i < mkEnd) {       // a ribbon of starlight
+    if (me.star && i >= gateAt) {       // a ribbon of starlight
       quad(band ? star()[1] : star()[2], a.x, a.y, a.w * 1.15, b.x, b.y, b.w * 1.15);
       quad(band ? '#2a2150' : '#342a61', a.x, a.y, a.w, b.x, b.y, b.w);
       continue;
@@ -1513,7 +1513,7 @@ function draw() {
   things.sort((p, q) => q.rel - p.rel).forEach(o => o.paint());
 
   // falling snow (not inside the spaceship)
-  if (!track[at % N].ship && !['fork', 'sun', 'gas', 'hop'].includes(track[at % N].zone) && ['', 'uranus', 'neptune', 'earth', 'pluto'].includes(track[at % N].world)) {
+  if (!me.star && !track[at % N].ship && !['fork', 'sun', 'gas', 'hop'].includes(track[at % N].zone) && ['', 'uranus', 'neptune', 'earth', 'pluto'].includes(track[at % N].world)) {
     const now = performance.now() / 1000;
     g.fillStyle = '#fff';
     for (let i = 0; i < 80; i++) {
@@ -1527,7 +1527,7 @@ function draw() {
   const my = H - H * .05 - ((airAt(me.d) + popHeight(me)) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
   if (!me.ufo && (!me.held || HELD - me.held >= THROW))
     tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - ((me.skid ? 0 : hop(me.spin)) + tossed(me)) * H * .25, pw, me.color,
-       state === 'race' ? readInput().steer : 0, me.boost > 0, 'santa', heavyAt(me.d)), me.skid);
+       state === 'race' ? readInput().steer : 0, me.boost > 0 || !!me.star, 'santa', heavyAt(me.d)), me.skid);
   if (me.fly) carry(W/2, my, pw);
   if (!me.star) santaFlyby();
   g.restore();
@@ -1553,15 +1553,15 @@ function hud() {
   }
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone, here2Ice = (me.d % LAP) / SEG;
   const slice = Math.floor(me.d / SEG) % N, world = track[slice].world;
-  if (state === 'race' && zoneNow)
+  if (state === 'race' && zoneNow && !me.star)
     text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas: (me.d % LAP) / SEG > gasAt + 55 && (me.d % LAP) / SEG < gasAt + 200 ? 'HIT THE RAMPS FOR A SLAM BOOST!' : 'JUPITER: HEAVY GRAVITY!', fork: me.branch < 0 ? 'PLUTO' : 'HAUMEA', loop: 'CERES: LOOP-DE-LOOP!', sun: (me.d % LAP) / SEG < sunIn ? 'INTO THE SUN!' : 'INSIDE THE SUN!', meteor:'⚠ METEOR SHOWER ⚠', ice: here2Ice < iceAt ? 'URANUS: WATCH THE ICE!' : 'NEPTUNE: DODGE THE ICE!', hop:'ASTEROID HOP!'}[zoneNow], W/2, H * (zoneNow === 'loop' ? .18 : .52), 24);
-  else if (state === 'race' && world && track[(slice - 60 + N) % N].world !== world) text(WORLDS[world].name, W/2, H * .2, 30);
+  else if (state === 'race' && !me.star && world && track[(slice - 60 + N) % N].world !== world) text(WORLDS[world].name, W/2, H * .2, 30);
   const toFork = forkAt - (me.d % LAP) / SEG;
   if (state === 'race' && toFork > 0 && toFork < 130) text('◀ PLUTO   PICK A ROAD   HAUMEA ▶', W/2, H * .52, 22);
   if (state === 'race' && jets.some(j => j.at - (me.d % LAP) / SEG > 0 && j.at - (me.d % LAP) / SEG < 45)) text('FIRE! STEER CLEAR', W/2, H * .62, 24);
   const toGate = gateAt - (me.d % LAP) / SEG;
   if (state === 'race' && !me.star && toGate > 0 && toGate < 110) text(gateSide() > 0 ? 'STAR SHORTCUT: HIT THE RING ▶' : '◀ STAR SHORTCUT: HIT THE RING', W/2, H * .52, 22);
-  if (state === 'race' && me.star) text(`SHORTCUT THROUGH A ${star()[0]} STAR!`, W/2, H * .2, 24);
+  if (state === 'race' && me.star) text(`SUPER SPEED THROUGH A ${star()[0]} STAR!`, W/2, H * .2, 24);
   const toLoop = loopAt - (me.d % LAP) / SEG;
   if (state === 'race' && toLoop > 0 && toLoop < 90) text('LOOP AHEAD! HIT THE SPEED RAMPS', W/2, H * .18, 24);
   const ufoGap = Math.min(...saucers.map(a => (a - (me.d % LAP) / SEG + N) % N));
