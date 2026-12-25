@@ -109,9 +109,11 @@ stretch(80, -7.5); stretch(80, 7.5);
 stretch(200, 0);
 // 5. The asteroid belt: hop across to Ceres for the loop-de-loop
 ramp(18, 330, 60, 1.1);
-const hopAt = track.length;
-for (let k = 0; k < 3; k++) { stretch(105, 0); ramp(10, 300, 60, 1.1); }
-stretch(100, 0);
+const hopAt = track.length, ROCKS = 7, VOID = 42;   // VOID: slices of empty space before each rock
+const gapsFrom = [];
+for (let k = 0; k < ROCKS; k++) { gapsFrom.push(track.length); stretch(VOID + 28, 0); ramp(10, 300, 55, 1.1); }
+gapsFrom.push(track.length); stretch(100, 0);         // the last, bigger rock
+for (const from of gapsFrom) for (let i = from; i < from + VOID; i++) track[i].gap = true;
 const hopEnd = track.length;
 for (let i = hopAt; i < hopEnd; i++) track[i].zone = 'hop';
 const ceresAt = stretch(140, 0);
@@ -133,12 +135,24 @@ ramp(22, 650, 72, 2, .62);
 // 8. Uranus: big ice patches and slippery ramps.   9. Neptune: ice slicks
 const uranusAt = zone('ice', 420, 0);
 const iceAt = zone('ice', 390, 0);
+// The Kuiper belt: four corkscrews in a row, turning one way then the other
+const TWIST = 120, kuiperAt = zone('kuiper', 40, 0), corks = [];
+for (let k = 0; k < 4; k++) { corks.push({at: zone('kuiper', TWIST, 0), dir: k % 2 ? -1 : 1}); zone('kuiper', 30, 0); }
+// How far the road has rolled at a spot (0 = flat).
+function rollAt(pos) {
+  pos = ((pos % track.length) + track.length) % track.length;
+  const c = corks.find(c => pos >= c.at && pos < c.at + TWIST);
+  if (!c) return 0;
+  const t = (pos - c.at) / TWIST;
+  return c.dir * Math.PI * 2 * t * t * (3 - 2 * t);
+}
 // 10-13. The dwarf planets: Pluto or Haumea, then Makemake and its star shortcut, then Eris
 const plutoAt = stretch(200, 0);
 const FORK = 460, forkAt = stretch(FORK, 0);     // the road splits and joins again
 const mkAt = stretch(560, 0), mkEnd = track.length;
 const erisAt = stretch(200, 0);
 const gateAt = mkAt + 120;                     // the way into the star shortcut
+const oortAt = zone('oort', 460, 0);             // the Oort cloud, far beyond everything
 const sunAt = stretch(340, 0), sunIn = sunAt + 180;   // ...and drives into the Sun
 
 // Ramps that only cover part of the road: bonus jumps on Jupiter, slippery ones on Uranus.
@@ -158,8 +172,10 @@ for (let i = forkAt; i < forkAt + FORK; i++) { track[i].fork = true; track[i].zo
 for (let i = sunAt; i < track.length; i++) track[i].zone = 'sun';
 const N = track.length, LAP = N * SEG;
 // Speed strips: [first slice, position across the road]
-[[60,0],[230,.45],[venusAt+330,-.45],[shipStart+130,.4],[shipStart+260,-.4],[N-190,0]]
+[[60,0],[230,.45],[venusAt+330,-.45],[shipStart+130,.4],[shipStart+260,-.4],[N-190,0],...corks.map((c, k) => [c.at + 55, k % 2 ? .35 : -.35])]
   .forEach(([at, x]) => { for (let i = 0; i < 9; i++) track[(at + i) % N].pad = x; });
+// Icy comet chunks in the Oort cloud: steer between them.
+const chunks = [-.45, .4, 0, -.55, .5, -.1, .3, -.35, .55, .05].map((x, k) => ({at: oortAt + 60 + k * 36, x, hit: -1}));
 // Santa flies over twice a lap and scatters candy along the road. Grab it for a boost.
 const santas = [cometAt + 40, plutoAt + 40];
 const candies = santas.flatMap(from => [-.45, .1, .5, -.1, -.55, .3].map((x, i) => ({at: from + i * 18, x, got: -1})));
@@ -205,10 +221,10 @@ paintWorld('earth', earthAt, cometAt - 70);      // beyond here it's snow all th
 paintWorld('mars', marsAt, hopAt);
 paintWorld('ceres', ceresAt, jupiterJump);
 paintWorld('uranus', uranusAt, iceAt);
-paintWorld('neptune', iceAt, plutoAt);
+paintWorld('neptune', iceAt, kuiperAt);
 paintWorld('pluto', plutoAt, mkAt);
 paintWorld('makemake', mkAt, erisAt);
-paintWorld('eris', erisAt, sunAt);
+paintWorld('eris', erisAt, oortAt);
 // Ice: patches of slices, with where each sits across the road and how wide it gets.
 function slick(at, x, wide, length) {
   for (let i = 0; i < length; i++) track[at + i].ice = {x, w: wide * (.4 + .6 * Math.sin(Math.PI * (i + .5) / length))};
@@ -285,6 +301,7 @@ function lineUp() {
   gifts.forEach(q => q.hit = -1);
   candies.forEach(q => q.got = -1);
   kids.forEach(q => q.hit = q.thrown = -1);
+  chunks.forEach(q => q.hit = -1);
   if (net && net.id !== null) {                    // side by side on the start line
     const lane = id => [-.45, .45, -.15, .15][id];
     me.x = lane(net.id);
@@ -605,6 +622,10 @@ function mischief(dt, before, now, thisLap) {
     if (q.thrown === thisLap && old > 30 && gap <= 30 && Math.abs(me.x - q.aim) < .24) { me.blur = 2.8; sfx.splat(); }
     if (q.hit !== thisLap && cross(q.at) && Math.abs(me.x - q.x) < .22) { q.hit = thisLap; me.v *= .75; sfx.bump(); say('Owie!'); }
   }
+  for (const q of chunks)
+    if (q.hit !== thisLap && cross(q.at) && Math.abs(me.x - q.x) < .22) {
+      q.hit = thisLap; me.v *= .6; me.boost = 0; me.kick = (me.x > q.x ? 1 : -1) * 1.8; sfx.rock();
+    }
   flocks.forEach((at, f) => {
     if (!cross(at)) return;
     for (let i = 0; i < PENGUINS; i++)
@@ -1326,8 +1347,8 @@ function kart(x, y, w, color, lean = 0, flame = false, hat = 'elf', heavy = fals
 // The rock under one slice of road: a rounded, knobbly belly with craters.
 const knob = n => { const v = Math.sin(n * 12.9898) * 43758.5453; return v - Math.floor(v); };
 function boulder(i, t, a, b, deck) {
-  const belly = Math.sin(Math.PI * t), wide = 1.2 + .4 * belly, lump = Math.floor(i / 5);
-  const deep = a.w * (.62 + .4 * belly);                      // as deep as the rock is wide, not a thin slab
+  const belly = Math.sin(Math.PI * t), wide = 1.15 + .15 * belly, lump = Math.floor(i / 5);
+  const deep = a.w * (.2 + .3 * belly);                       // chunky, but small enough to see past
   const ring = (grow, down) => Array.from({length: 11}, (_, k) => {
     const turn = Math.PI * k / 10, rough = k % 10 ? .84 + .32 * knob(lump * 11 + k) : 1;
     return [a.x + Math.cos(turn) * a.w * wide * rough * grow, deck.a.y + down * deep + Math.sin(turn) * deep * rough * grow];
@@ -1342,6 +1363,43 @@ function boulder(i, t, a, b, deck) {
       g.strokeStyle = '#b09a88'; g.lineWidth = Math.max(1, r * .2); g.beginPath(); g.ellipse(x, y, r, r * .62, 0, .15, 2.99); g.stroke();
     });
 }
+// Open space for the far edge of the solar system: stars all round, so it survives a roll.
+function deepSpace(oort) {
+  const R = Math.hypot(W, H), now = performance.now() / 1000;
+  g.fillStyle = oort ? '#071a2b' : '#150c2e'; g.fillRect(-R, -R, W + 2 * R, H + 2 * R);
+  for (let i = 0; i < 260; i++)
+    disc(i % 9 ? '#fff' : '#9fe8ff', (i * 137.5 + me.sky) % (2 * R) - R / 2, (i * 71.3) % (2 * R) - R / 2, 1 + i % 3 * .5);
+  for (let i = 0; i < (oort ? 14 : 24); i++) {
+    const x = (i * 211.7 + now * (oort ? 60 + i * 7 : 8)) % (W * 1.4) - W * .2, y = (i * 89.3) % (H * .55);
+    if (oort) {                                  // faraway comets with tails
+      g.strokeStyle = 'rgba(160,225,255,.35)'; g.lineWidth = 3; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x - 40 - i * 3, y - 10); g.stroke(); disc('#e8fbff', x, y, 3 + i % 3);
+    } else disc(['#8c7f99', '#6f6580', '#a89bb5'][i % 3], x, y, 3 + (i * 7) % 11);
+  }
+}
+// One slice of corkscrewing road, each end rolled round the middle of the tube.
+function twisted(i, a, b, ta, tb) {
+  const spin = (q, t, x, up) => {
+    const cy = q.y - q.w * 1.2, dx = x * q.w, dy = q.y - up * q.up - cy;
+    return [q.x + dx * Math.cos(t) - dy * Math.sin(t), cy + dx * Math.sin(t) + dy * Math.cos(t)];
+  };
+  const strip = (color, l, r, up = 0, top = up) => face(color, [spin(a, ta, l, up), spin(a, ta, r, top), spin(b, tb, r, top), spin(b, tb, l, up)]);
+  const band = Math.floor(i / 4) % 2;
+  strip(band ? '#b06bff' : '#eef2ff', -1.1, 1.1);
+  strip(band ? '#3a3366' : '#453d78', -1, 1);
+  if (!band) strip('#d9d2ff', -.02, .02);
+  for (const side of [-1, 1]) strip(band ? '#7fe3ff' : '#b06bff', side * 1.1, side * 1.1, 0, 320);
+  if (track[i].pad !== null) strip(i % 3 ? '#ffd23f' : '#ff7b00', track[i].pad - .28, track[i].pad + .28);
+  if (i % 10 === 0) {                              // hoops round the tube show the twist
+    g.strokeStyle = 'rgba(127,227,255,.5)'; g.lineWidth = Math.max(1, a.w * .03);
+    g.beginPath(); g.arc(a.x, a.y - a.w * 1.2, a.w * 1.75, 0, 7); g.stroke();
+  }
+}
+function comet(x, y, r, turn) {
+  g.fillStyle = 'rgba(160,225,255,.4)'; g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x, y - r * 4); g.lineTo(x + r, y - r); g.fill();
+  face('#bfefff', Array.from({length: 8}, (_, k) => [x + Math.cos(k * .785 + turn) * r * (k % 2 ? .8 : 1.1), y - r + Math.sin(k * .785 + turn) * r * (k % 2 ? .8 : 1.1)]));
+  disc('#fff', x - r * .3, y - r * 1.3, r * .3);
+}
 function draw() {
   g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
   if (nearLoop()) { loopScene(); return; }
@@ -1349,6 +1407,8 @@ function draw() {
   if (me.shake) g.translate(Math.sin(me.shake * 90) * me.shake * 18, Math.cos(me.shake * 70) * me.shake * 26);
   const tip = tiltAt(me.d), horizon = H * (.5 - .4 * tip), zoneNow = track[Math.floor(me.d / SEG) % N].zone;
   const at = Math.floor(me.d / SEG), frac = (me.d / SEG) % 1;
+  const roll = me.star ? 0 : rollAt(me.d / SEG);  // in a corkscrew the whole view rolls over
+  if (roll) { g.translate(W/2, H * .55); g.rotate(roll); g.translate(-W/2, -H * .55); }
   // stars and a planet that drift as the road bends
   g.fillStyle = '#fff';
   for (let i = 0; i < 70; i++)
@@ -1359,6 +1419,7 @@ function draw() {
   else if (zoneNow === 'gas') clouds(Math.min(1, (here - gasAt + 15) / 30, (gasAt + 230 - here) / 30));
   else if (zoneNow === 'hop') { disc('#c98f5a', W * .15, H * .85, H * .2); }   // Jupiter, coming up
   else if (me.star) starView(horizon);
+  else if (zoneNow === 'kuiper' || zoneNow === 'oort') deepSpace(zoneNow === 'oort');
   else if (zoneNow === 'sun') sunView(here, horizon);
   else if (worldOf(Math.floor(me.d / SEG) % N)) worldView(WORLDS[worldOf(Math.floor(me.d / SEG) % N)], horizon);
   else if (zoneNow === 'ring') ringPlanet(Math.min(1, (here - ringAt) / 25, (ringAt + 260 - here) / 25));
@@ -1389,8 +1450,13 @@ function draw() {
     bend += step; step += track[(((base + n) % N) + N) % N].curve;
   }
   for (let n = DRAW - 1; n >= 0; n--) {          // far to near
-    const i = (((base + n) % N) + N) % N, s = track[i], a = pts[n], b = pts[n + 1];
+    const i = (((base + n) % N) + N) % N, s = track[i];
+    let a = pts[n], b = pts[n + 1];
     if (a.y <= horizon || s.gap) continue;
+    if (s.zone === 'hop') {                        // each rock is rounded off at both ends
+      const round = .35 + .65 * Math.sqrt(Math.sin(Math.PI * s.isle));
+      a = {...a, w: a.w * round}; b = {...b, w: b.w * round};
+    }
     const ground = [a.y, b.y];
     const deck = {a: {...a, y: a.y - a.up * s.e0}, b: {...b, y: b.y - b.up * s.e1}};
     const band = Math.floor(i / 4) % 2;
@@ -1421,6 +1487,7 @@ function draw() {
       quad(band ? '#2a2150' : '#342a61', a.x, a.y, a.w, b.x, b.y, b.w);
       continue;
     }
+    if (s.zone === 'kuiper') { twisted(i, a, b, rollAt(base + n) - roll, rollAt(base + n + 1) - roll); continue; }
     if (s.ramp) {                                  // sides of the raised ramp
       for (const side of [-1, 1])
         face('#2b7fb8', [[a.x + side * a.w * 1.1, ground[0]], [b.x + side * b.w * 1.1, ground[1]],
@@ -1476,7 +1543,14 @@ function draw() {
   };
   const ahead = d => ((d - me.d) % LAP + LAP + LAP/2) % LAP - LAP/2;
   const things = [];
-  const add = (rel, paint) => { const at = spot(rel); if (at) things.push({rel, paint: () => paint(at)}); };
+  const add = (rel, paint) => {
+    const at = spot(rel);
+    if (!at) return;
+    const t = me.star ? 0 : rollAt((me.d + rel) / SEG) - roll;     // ride round the tube with the road
+    things.push({rel, paint: !t ? () => paint(at) : () => {
+      g.save(); g.translate(at.x, at.y - at.w * 1.2); g.rotate(t); g.translate(-at.x, at.w * 1.2 - at.y); paint(at); g.restore();
+    }});
+  };
 
   for (const r of rivals) if (!r.ufo && !otherRoute(r) && (!r.held || HELD - r.held >= THROW)) add(ahead(r.d), at => {
     const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + lateral(r) * at.w, y = at.y - (airAt(r.d) + popHeight(r) + flyHeight(r)) * at.up * 700 - tossed(r) * at.up * 1500;
@@ -1607,6 +1681,8 @@ function draw() {
       g.globalAlpha = 1;
     });
   }
+  if (!me.star) for (const q of chunks) if (q.hit !== Math.floor((me.d + ahead(q.at * SEG)) / LAP))
+    add(ahead(q.at * SEG), at => comet(at.x + q.x * at.w, at.y, at.w * .13, clock));
   jets.forEach(j => add(ahead(j.at * SEG), at => {
     const root = at.x + j.side * 1.2 * at.w, now = performance.now() / 1000;
     disc('#5a1d0c', root, at.y - at.up * 250, at.w * .16);
@@ -1644,7 +1720,7 @@ function draw() {
   things.sort((p, q) => q.rel - p.rel).forEach(o => o.paint());
 
   // falling snow (not inside the spaceship)
-  if (!me.star && !track[at % N].ship && !['fork', 'sun', 'gas', 'hop'].includes(track[at % N].zone) && ['', 'uranus', 'neptune', 'earth', 'pluto'].includes(track[at % N].world)) {
+  if (!me.star && !track[at % N].ship && !['fork', 'sun', 'gas', 'hop', 'kuiper', 'oort'].includes(track[at % N].zone) && ['', 'uranus', 'neptune', 'earth', 'pluto'].includes(track[at % N].world)) {
     const now = performance.now() / 1000;
     g.fillStyle = '#fff';
     for (let i = 0; i < 80; i++) {
@@ -1696,7 +1772,7 @@ function hud() {
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone, here2Ice = (me.d % LAP) / SEG;
   const slice = Math.floor(me.d / SEG) % N, world = track[slice].world;
   if (state === 'race' && zoneNow && !me.star)
-    text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas: (me.d % LAP) / SEG > gasAt + 55 && (me.d % LAP) / SEG < gasAt + 200 ? 'HIT THE RAMPS FOR A SLAM BOOST!' : 'JUPITER: HEAVY GRAVITY!', fork: me.branch < 0 ? 'PLUTO' : 'HAUMEA', loop: 'CERES: LOOP-DE-LOOP!', sun: (me.d % LAP) / SEG < sunIn ? 'INTO THE SUN!' : 'INSIDE THE SUN!', meteor:'⚠ METEOR SHOWER ⚠', ice: here2Ice < iceAt ? 'URANUS: WATCH THE ICE!' : 'NEPTUNE: DODGE THE ICE!', hop:'ASTEROID HOP!'}[zoneNow], W/2, H * (zoneNow === 'loop' ? .18 : .52), 24);
+    text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas: (me.d % LAP) / SEG > gasAt + 55 && (me.d % LAP) / SEG < gasAt + 200 ? 'HIT THE RAMPS FOR A SLAM BOOST!' : 'JUPITER: HEAVY GRAVITY!', fork: me.branch < 0 ? 'PLUTO' : 'HAUMEA', loop: 'CERES: LOOP-DE-LOOP!', sun: (me.d % LAP) / SEG < sunIn ? 'INTO THE SUN!' : 'INSIDE THE SUN!', meteor:'⚠ METEOR SHOWER ⚠', ice: here2Ice < iceAt ? 'URANUS: WATCH THE ICE!' : 'NEPTUNE: DODGE THE ICE!', hop:'ASTEROID HOP!', kuiper:'KUIPER BELT: CORKSCREWS!', oort:'THE OORT CLOUD: DODGE THE COMETS'}[zoneNow], W/2, H * (zoneNow === 'loop' ? .18 : ['kuiper', 'oort', 'hop'].includes(zoneNow) ? .2 : .52), 24);
   else if (state === 'race' && !me.star && world && track[(slice - 60 + N) % N].world !== world) text(WORLDS[world].name, W/2, H * .2, 30);
   const toFork = forkAt - (me.d % LAP) / SEG;
   if (state === 'race' && toFork > 0 && toFork < 130) text('◀ PLUTO   PICK A ROAD   HAUMEA ▶', W/2, H * .52, 22);
