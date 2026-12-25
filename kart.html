@@ -90,6 +90,7 @@ const gasAt   = zone('gas', 230, -1.5);          // ...into a gas giant's atmosp
 stretch(40, 0);
 ramp();           stretch(110, 0);               // last jump
 const meteorAt = zone('meteor', 260, 0);
+const yetiAt = stretch(170, 0) + 90, grabAt = yetiAt - 26;   // the yeti's clearing
 const elfB = stretch(150, 2);  stretch(100, 0);
 const N = track.length, LAP = N * SEG;
 // Speed strips: [first slice, position across the road]
@@ -106,6 +107,9 @@ const meteors = [-.5,.4,0,-.3,.55,-.55,.2,-.1,.5,-.45,.1,.35]
 const phase = m => (clock + m.offset) % CYCLE;
 const struck = (d, x) => meteors.some(m => phase(m) >= FALL && phase(m) < FALL + STAY &&
   Math.abs((d % LAP) / SEG - m.at) < 3 && Math.abs(x - m.x) < .26);
+// The yeti swipes at the right side of the road, over and over. Stay left!
+const SWIPE = 1.6, REST = .7, HELD = 2.8, THROW = 1.9;    // seconds
+const armOut = () => clock % (SWIPE + REST) < SWIPE;
 // How far the view tips to look up the planet (0 = level road).
 function tiltAt(d) {
   const at = (d % LAP) / SEG, fade = (from, len) => Math.max(0, Math.min(1, (at - from) / 35, (from + len - at) / 35));
@@ -128,14 +132,14 @@ const flyingAt = d => jumps.some(j => (d % LAP) / SEG >= j.at && (d % LAP) / SEG
 // ---------- racers ----------
 let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0;
 function lineUp() {
-  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0};
+  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0};
   rivals = [
     {name:'Zorp',  color:'#2e9bff', d: 500,  x:-.55, lane:-.55, skill:.95, v:0},
     {name:'Beeper',color:'#ffa62b', d: 900,  x: .55, lane: .55, skill:.99, v:0},
     {name:'Luna',  color:'#c77dff', d: 1300, x:-.1,  lane: 0,   skill:1.03, v:0},
   ];
   clock = 0; place = 4;
-  rivals.forEach(r => { r.spin = 0; r.safe = 0; });
+  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; });
   gifts.forEach(q => q.hit = -1);
 }
 lineUp();
@@ -186,6 +190,14 @@ const sfx = {
   bells:  () => { for (let i = 0; i < 8; i++) { tone(2100, 2000, .09, 'triangle', .12, i * .13); tone(2650, 2550, .07, 'sine', .08, i * .13); } },
   boom:   () => { noise(200, 50, .5, .5); tone(110, 35, .4, 'sine', .3); },
   spin:   () => tone(300, 1100, .9, 'sawtooth', .07),
+  laugh:  () => [900, 1150, 850, 1050, 780, 950].forEach((f, i) => tone(f, f * 1.25, .08, 'triangle', .18, i * .11)),
+  grab:   () => { tone(90, 220, .6, 'sawtooth', .2); noise(200, 500, .6, .4); },
+  yuck:   () => {
+    tone(300, 70, .7, 'sawtooth', .15);
+    if (!muted && window.speechSynthesis) {
+      const say = new SpeechSynthesisUtterance('Yuck!'); say.pitch = .3; say.rate = .8; speechSynthesis.speak(say);
+    }
+  },
   lap:    () => [660, 880].forEach((f, i) => tone(f, f, .18, 'triangle', .2, i * .14)),
   win:    () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, i < 3 ? .18 : .6, 'square', .1, i * .15)),
   finish: () => [523, 494, 440].forEach((f, i) => tone(f, f, .25, 'triangle', .2, i * .18)),
@@ -237,6 +249,29 @@ function readInput() {
 }
 
 // ---------- game rules ----------
+// Catch a racer crossing the clearing, taste it, say yuck, and lob it up the road.
+function yeti(r, dt) {
+  if (r.held) {
+    const before = HELD - r.held;
+    r.held = Math.max(0, r.held - dt);
+    const now = HELD - r.held;
+    const near = r === me || Math.abs(r.d - me.d) < 60 * SEG;
+    if (before < 1.1 && now >= 1.1 && near) sfx.yuck();
+    if (before < THROW && now >= THROW && near) sfx.jump();
+    const flight = clamp((now - THROW) / (HELD - THROW), 0, 1);
+    r.d = r.grabD + flight * 55 * SEG;
+    r.x = r.grabX * (1 - flight);
+    r.v = VMAX * .6;
+    if (!r.held) { r.safe = 4; if (near) sfx.land(); }
+    return;
+  }
+  const was = ((r.d - r.v * dt) % LAP) / SEG, is = (r.d % LAP) / SEG;
+  const busy = r !== me && [me, ...rivals].some(o => o.held);
+  if (!busy && (r === me || (!r.safe && armOut())) && was < grabAt && is >= grabAt && r.x > -.15) {
+    r.held = HELD; r.grabD = r.d; r.grabX = r.x; r.boost = 0; r.kick = 0; r.spin = 0;
+    sfx.grab();
+  }
+}
 function update(dt) {
   if (state === 'count') {
     const before = Math.ceil(countdown);
@@ -286,6 +321,7 @@ function update(dt) {
     if (!me.scrape) { me.v *= .9; sfx.boing(); me.scrape = .35; }
   }
   me.d += me.v * dt;
+  yeti(me, dt);
   me.sky += seg.curve * pace * dt * 40;              // sky swings as you turn
   if (flying && !flyingAt(me.d)) sfx.land();
   else if (!flying && flyingAt(me.d)) sfx.jump();
@@ -294,6 +330,7 @@ function update(dt) {
   for (const at of leaps) if (before < at - 70 && now >= at - 70) sfx.bells();
   const thisLap = Math.floor(me.d / LAP);
   for (const q of gifts) {
+    if (before < q.at - 90 && now >= q.at - 90) sfx.laugh();
     if (q.hit !== thisLap && before < q.at && now >= q.at && Math.abs(me.x - q.x) < .22) {
       q.hit = thisLap; me.v *= .45; me.boost = 0; sfx.crash();
     }
@@ -311,7 +348,8 @@ function update(dt) {
     r.v += clamp(VMAX * r.skill * help - r.v, -6000 * dt, 4500 * dt);
     r.d += r.v * dt;
     r.x = r.lane + Math.sin(r.d / 9000 + r.lane * 7) * .2;
-    if (!flyingAt(me.d) && Math.abs(r.d - me.d) < 260 && Math.abs(r.x - me.x) < .24) {
+    yeti(r, dt);
+    if (!me.held && !r.held && !flyingAt(me.d) && Math.abs(r.d - me.d) < 260 && Math.abs(r.x - me.x) < .24) {
       const push = me.x >= r.x ? 1 : -1;
       me.x += push * dt * 2.5;
       if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; sfx.bump(); }
@@ -431,6 +469,8 @@ function ringPlanet(show) {
   for (let k = -4; k < 5; k++) { g.beginPath(); g.ellipse(x, y + k * r * .5 + spin, r * 1.4, r * .25, -.2, 0, 7); g.stroke(); }
   g.restore();
 }
+// Height of the yeti's throw (0 to 1).
+const tossed = r => r.held && HELD - r.held >= THROW ? Math.sin(Math.PI * (HELD - r.held - THROW) / (HELD - THROW)) : 0;
 // Thrown in the air and spinning: `left` counts down from 1.3 seconds.
 const hop = left => left ? Math.sin(Math.PI * left / 1.3) : 0;
 function tumble(x, y, w, left, paint) {
@@ -457,6 +497,52 @@ function clouds(show) {
     g.lineTo(W, H); g.fill();
   }
   g.restore();
+}
+function bubble(words, x, y, size) {
+  g.font = `800 ${size}px system-ui`; g.textAlign = 'center';
+  const half = g.measureText(words).width / 2 + size * .5;
+  g.fillStyle = '#fff'; g.beginPath(); g.roundRect(x - half, y - size * 1.1, half * 2, size * 1.6, size * .7); g.fill();
+  face('#fff', [[x - size * .3, y + size * .4], [x + size * .3, y + size * .4], [x, y + size]]);
+  g.fillStyle = '#0b0d26'; g.fillText(words, x, y);
+}
+// An original shaggy yeti: lilac fur, curly horns, green scarf. (x, y) is between its feet.
+function yetiBody(x, y, s, hand, tasting, yuck) {
+  const fur = '#a9a4e0', dark = '#7d77bd';
+  const shaggy = (color, cx, cy, rx, ry) => {
+    g.fillStyle = color; g.beginPath();
+    for (let k = 0; k < 28; k++) {
+      const t = k / 28 * Math.PI * 2, q = k % 2 ? 1 : 1.12;
+      g.lineTo(x + (cx + Math.cos(t) * rx * q) * s, y + (cy + Math.sin(t) * ry * q) * s);
+    }
+    g.fill();
+  };
+  const dot = (c, cx, cy, r) => disc(c, x + cx * s, y + cy * s, r * s);
+  shaggy(dark, -.45, -.2, .35, .28); shaggy(dark, .45, -.2, .35, .28);   // feet
+  shaggy(fur, 0, -1.15, .9, 1);                                          // body
+  shaggy(fur, 0, -2.3, .65, .6);                                         // head
+  g.strokeStyle = '#d9b77a'; g.lineWidth = .2 * s; g.lineCap = 'round';
+  for (const side of [-1, 1]) {
+    g.beginPath(); g.arc(x + side * .68 * s, y - 2.62 * s, .3 * s,
+      side < 0 ? 0 : Math.PI, side < 0 ? Math.PI * 1.6 : Math.PI * 2.6, false); g.stroke();
+  }
+  g.fillStyle = '#1f9d4c'; g.fillRect(x - .62 * s, y - 1.85 * s, 1.24 * s, .22 * s); g.fillRect(x + .2 * s, y - 1.75 * s, .25 * s, .6 * s);
+  if (yuck) {                                                            // squeezed eyes, tongue out
+    g.strokeStyle = '#2a2150'; g.lineWidth = .09 * s; g.beginPath();
+    for (const side of [-1, 1]) {
+      g.moveTo(x + side * .38 * s, y - 2.55 * s); g.lineTo(x + side * .14 * s, y - 2.43 * s); g.lineTo(x + side * .38 * s, y - 2.33 * s);
+    }
+    g.stroke();
+    dot('#2a2150', 0, -2.05, .24); dot('#ff7b9c', .05, -1.9, .17);
+  } else {
+    for (const side of [-1, 1]) { dot('#fff', side * .25, -2.42, .14); dot('#2a2150', side * .23, -2.4, .07); }
+    dot('#2a2150', 0, -2.05, tasting ? .3 : .15);
+    for (const side of [-1, 1]) face('#fff', [[x + side * .12 * s, y - 2.19 * s], [x + side * .04 * s, y - 2.19 * s], [x + side * .08 * s, y - 2.05 * s]]);
+  }
+  dot(dark, 0, -2.25, .1);
+  g.strokeStyle = fur; g.lineWidth = .36 * s; g.lineCap = 'round';        // reaching arm, then the other
+  g.beginPath(); g.moveTo(x - .7 * s, y - 1.6 * s); g.quadraticCurveTo((x - .7 * s + hand.x) / 2, Math.min(y - 1.6 * s, hand.y) - .5 * s, hand.x, hand.y); g.stroke();
+  g.beginPath(); g.moveTo(x + .7 * s, y - 1.6 * s); g.lineTo(x + 1.15 * s, y - .8 * s); g.stroke();
+  disc(dark, hand.x, hand.y, .28 * s);
 }
 // A kart seen from behind. (x, y) is the ground under it, w is half its width.
 function kart(x, y, w, color, lean = 0, flame = false, hat = 'elf') {
@@ -569,8 +655,8 @@ function draw() {
   const things = [];
   const add = (rel, paint) => { const at = spot(rel); if (at) things.push({rel, paint: () => paint(at)}); };
 
-  for (const r of rivals) add(ahead(r.d), at => {
-    const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + r.x * at.w, y = at.y - airAt(r.d) * at.up * 700;
+  for (const r of rivals) if (!r.held || HELD - r.held >= THROW) add(ahead(r.d), at => {
+    const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + r.x * at.w, y = at.y - airAt(r.d) * at.up * 700 - tossed(r) * at.up * 1500;
     tumble(x, y, w, r.spin, () => kart(x, y - hop(r.spin) * w * 3, w, r.color));
     if (w > 14) {
       g.fillStyle = '#0b0d26'; g.textAlign = 'center'; g.font = `700 ${Math.min(20, w * .4)}px system-ui`;
@@ -579,7 +665,12 @@ function draw() {
   });
   for (const q of gifts) {
     const rel = ahead(q.at * SEG), t = clamp((90 - rel / SEG) / 55, 0, 1);   // 0 = in the elf's hands
-    add(rel, at => elf(at.x + q.side * 1.28 * at.w, at.y - at.up * 300, at.w * .14, t < .15));
+    add(rel, at => {
+      const laughing = t > 0 && rel > 0, x = at.x + q.side * 1.28 * at.w, w = at.w * .14;
+      const y = at.y - at.up * 300 - (laughing ? Math.abs(Math.sin(performance.now() / 90)) * w * .5 : 0);
+      elf(x, y, w, t < .15);
+      if (laughing && w > 5) bubble('HA HA!', x, y - w * 4.6, Math.max(11, Math.min(24, w * .9)));
+    });
     if (q.hit !== Math.floor(me.d / LAP)) add(rel - 1, at => {
       const x = at.x + (q.side * 1.28 * (1 - t) + q.x * t) * at.w;
       const lift = (Math.sin(Math.PI * t) * 1500 + (1 - t) * 700) * at.up;
@@ -587,6 +678,28 @@ function draw() {
       present(x, at.y - lift, at.w * .11, t < 1 ? t * 9 : 0, q.side > 0 ? '#e3263a' : '#1f9d4c');
     });
   }
+  const caught = [me, ...rivals].find(o => o.held && HELD - o.held < THROW);
+  add(ahead(yetiAt * SEG), at => {
+    const x = at.x + 1.5 * at.w, y = at.y, size = at.w * .42;
+    const target = spot(ahead(grabAt * SEG)) || at;
+    const rest = {x: x - size * 1.25, y: y - size * .9};
+    let hand = rest, t = 0, e = caught ? HELD - caught.held : 0;
+    if (caught) {                                 // pull the kart up to the mouth
+      t = clamp(e / .8, 0, 1);
+      const from = {x: target.x + caught.grabX * target.w, y: target.y};
+      hand = {x: from.x + (x - size * .3 - from.x) * t, y: from.y + (y - size * 1.75 - from.y) * t};
+    } else {                                      // swipes on its own, and lunges as you arrive
+      const gap = grabAt - (me.d % LAP) / SEG;
+      const k = gap > 0 && gap < 45 ? 1 - gap / 45 : armOut() ? Math.sin(Math.PI * (clock % (SWIPE + REST)) / SWIPE) : 0;
+      hand = {x: rest.x + (target.x + .15 * target.w - rest.x) * k, y: rest.y + (target.y - size * .2 - rest.y) * k};
+    }
+    yetiBody(x, y, size, hand, caught && e > .7, caught && e > 1.1);
+    if (caught) {
+      const w = Math.min(target.w * .2, size * .6) * (1 - .45 * t);
+      kart(hand.x, hand.y, w, caught === me ? '#39d353' : caught.color, Math.sin(e * 14) * 2, false, caught === me ? 'santa' : 'elf');
+      if (e > 1.1) bubble('YUCK!', x - size * 2.1, Math.max(75, y - size * 2.3), Math.max(20, Math.min(34, size * .45)));
+    }
+  });
   for (const m of meteors) add(ahead(m.at * SEG), at => {
     const now = phase(m), x = at.x + m.x * at.w, r = at.w * .15;
     if (now < FALL) {                            // red target grows while it falls
@@ -624,7 +737,8 @@ function draw() {
   const pw = W * kartSize() * (1 - .15 * tip);
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
   const my = H - H * .05 - air * H * .17;
-  tumble(W/2, my, pw, me.spin, () => kart(W/2, my - hop(me.spin) * H * .25, pw, '#39d353',
+  if (!me.held || HELD - me.held >= THROW)
+    tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - (hop(me.spin) + tossed(me)) * H * .25, pw, '#39d353',
        state === 'race' ? readInput().steer : 0, me.boost > 0, 'santa'));
   hud();
 }
@@ -649,6 +763,8 @@ function hud() {
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone;
   if (state === 'race' && zoneNow)
     text({climb:'▲ PLANET CLIMB ▲', ring:'RING RIDE!', dive:'▼ DIVE! ▼', gas:'GAS GIANT!', meteor:'⚠ METEOR SHOWER ⚠'}[zoneNow], W/2, H * .52, 24);
+  const yetiGap = yetiAt - (me.d % LAP) / SEG;
+  if (state === 'race' && !me.held && yetiGap > 28 && yetiGap < 100) text('YETI! KEEP LEFT', W/2, H * .52, 26);
   if (state === 'ready') text('Tap Race to start', W/2, H * .3, 30);
   if (state === 'count') text(String(Math.ceil(countdown)), W/2, H * .35, 72);
   if (state === 'race' && clock < 1) text('GO!', W/2, H * .35, 60);
