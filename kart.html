@@ -52,7 +52,7 @@ const track = [], jumps = [];
 function stretch(length, curve, ship = false) {   // bends ease in and out
   const start = track.length, ease = Math.min(30, length / 3);
   for (let i = 0; i < length; i++)
-    track.push({curve: curve * Math.min(1, i / ease, (length - i) / ease), pad: null, ramp: false, ship, e0: 0, e1: 0, rock: 0, zone: ''});
+    track.push({curve: curve * Math.min(1, i / ease, (length - i) / ease), pad: null, ramp: false, ship, e0: 0, e1: 0, rock: 0, zone: '', world: '', gap: false});
   return start;
 }
 // A jump: a ramp, then `air` slices of flight. rise = ramp height, peak = how high you soar.
@@ -86,8 +86,17 @@ const climbAt = zone('climb', 150, 0);           // up the side of the planet
 const ringAt  = zone('ring', 260, 2.5);          // all the way round on its rings
 const diveAt  = zone('dive', 100, 0);            // and back down
 ramp(22, 650, 120, 2);                           // leap off the planet...
-const gasAt   = zone('gas', 230, -1.5);          // ...into a gas giant's atmosphere
-stretch(40, 0);
+const gasAt   = zone('gas', 230, -1.5);          // ...into Jupiter's clouds
+stretch(20, 0);
+ramp(18, 500, 70, 1.7);                          // leap off Jupiter to the asteroids
+const hopAt = track.length;
+for (let k = 0; k < 3; k++) { stretch(105, 0); ramp(10, 300, 60, 1.1); }
+stretch(100, 0);
+const hopEnd = track.length;
+for (let i = hopAt; i < hopEnd; i++) track[i].zone = 'hop';
+for (let i = gasAt + 230; i < hopAt; i++) track[i].zone = 'gas';
+for (const j of jumps)                           // empty space between the asteroids
+  if (j.at >= hopAt && j.at <= hopEnd) for (let i = j.at + 3; i < j.at + j.air - 8; i++) track[i].gap = true;
 ramp();           stretch(110, 0);               // last jump
 const meteorAt = zone('meteor', 260, 0);
 const yetiAt = stretch(170, 0) + 90, grabAt = yetiAt - 26;   // the yeti's clearing
@@ -110,6 +119,26 @@ const struck = (d, x) => meteors.some(m => phase(m) >= FALL && phase(m) < FALL +
 // The yeti swipes at the right side of the road, over and over. Stay left!
 const SWIPE = 1.6, REST = .7, HELD = 2.8, THROW = 1.9;    // seconds
 const armOut = () => clock % (SWIPE + REST) < SWIPE;
+// Planets you race across (the look of the ground and sky).
+const WORLDS = {
+  earth:   {name:'EARTH',   sky:['#4f9be8','#cfeaff'], ground:['#3f9b4f','#47a957'], hill:'#2f7a46'},
+  mars:    {name:'MARS',    sky:['#b9705a','#f0b89a'], ground:['#b0502f','#bd5a36'], hill:'#8a3a22'},
+  venus:   {name:'VENUS',   sky:['#d98e1f','#ffe08a'], ground:['#c99a3f','#d4a648'], hill:'#a5702a'},
+  mercury: {name:'MERCURY', sky:null,                  ground:['#77767d','#83828a'], hill:'#5b5a62'},
+  neptune: {name:'NEPTUNE', sky:['#14287a','#4a7fe0'], ground:['#9fd0f0','#b4def7'], hill:'#5c93d6'},
+};
+const paintWorld = (name, from, to) => { for (let i = from; i < to; i++) if (!track[i].ship) track[i].world = name; };
+paintWorld('earth', 0, elfA);
+paintWorld('mars', elfA, elfA + 190);
+paintWorld('venus', elfA + 190, shipStart - 50);
+paintWorld('mercury', rockStart + 60, climbAt - 20);
+paintWorld('neptune', meteorAt, N);
+// Flying saucers with a sweeping beam. Drive around the beam!
+const UFO = 2.4, saucers = [elfA + 150, ringAt + 160];
+const beamX = i => Math.sin(clock * 1.6 + i * 2.5) * .6;
+// Grandstands full of rude elves near the start line.
+const stands = [22, 40, 58, 76, 94, 112];
+const TAUNTS = ['You stink!', 'The one behind you should win!', 'I just farted!'];
 // How far the view tips to look up the planet (0 = level road).
 function tiltAt(d) {
   const at = (d % LAP) / SEG, fade = (from, len) => Math.max(0, Math.min(1, (at - from) / 35, (from + len - at) / 35));
@@ -132,14 +161,14 @@ const flyingAt = d => jumps.some(j => (d % LAP) / SEG >= j.at && (d % LAP) / SEG
 // ---------- racers ----------
 let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0;
 function lineUp() {
-  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0};
+  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0};
   rivals = [
     {name:'Zorp',  color:'#2e9bff', d: 500,  x:-.55, lane:-.55, skill:.95, v:0},
     {name:'Beeper',color:'#ffa62b', d: 900,  x: .55, lane: .55, skill:.99, v:0},
     {name:'Luna',  color:'#c77dff', d: 1300, x:-.1,  lane: 0,   skill:1.03, v:0},
   ];
   clock = 0; place = 4;
-  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; });
+  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; });
   gifts.forEach(q => q.hit = -1);
 }
 lineUp();
@@ -194,10 +223,10 @@ const sfx = {
   grab:   () => { tone(90, 220, .6, 'sawtooth', .2); noise(200, 500, .6, .4); },
   yuck:   () => {
     tone(300, 70, .7, 'sawtooth', .15);
-    if (!muted && window.speechSynthesis) {
-      const say = new SpeechSynthesisUtterance('Yuck!'); say.pitch = .3; say.rate = .8; speechSynthesis.speak(say);
-    }
+    say('Yuck!', .3, .8);
   },
+  beam:   () => { for (let i = 0; i < 12; i++) tone(500 + i * 90, 900 + i * 90, .12, 'sine', .15, i * .14); },
+  fart:   () => { for (let i = 0; i < 9; i++) tone(95 - i * 4, 55, .07, 'sawtooth', .25, i * .055); },
   lap:    () => [660, 880].forEach((f, i) => tone(f, f, .18, 'triangle', .2, i * .14)),
   win:    () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, i < 3 ? .18 : .6, 'square', .1, i * .15)),
   finish: () => [523, 494, 440].forEach((f, i) => tone(f, f, .25, 'triangle', .2, i * .18)),
@@ -249,6 +278,29 @@ function readInput() {
 }
 
 // ---------- game rules ----------
+// Caught in a beam: pulled up into the saucer, then dropped back on the road.
+function saucer(r, dt) {
+  const near = r === me || Math.abs(r.d - me.d) < 60 * SEG;
+  if (r.ufo) {
+    r.ufo = Math.max(0, r.ufo - dt); r.v = VMAX * .5; r.d = r.holdD;
+    if (!r.ufo) { r.d = r.dropD; r.safe = 3; if (near) sfx.land(); }
+    return;
+  }
+  if (r.held || r.safe) return;
+  saucers.forEach((at, i) => {
+    const was = ((r.d - r.v * dt) % LAP) / SEG, is = (r.d % LAP) / SEG;
+    if (!r.ufo && was < at && is >= at && Math.abs(r.x - beamX(i)) < .3) {
+      const lapStart = r.d - (r.d % LAP);
+      r.ufo = UFO; r.which = i; r.holdD = lapStart + (at - 22) * SEG; r.dropD = lapStart + (at + 6) * SEG;
+      r.d = r.holdD; r.boost = 0; r.kick = 0; r.spin = 0;
+      if (near) sfx.beam();
+    }
+  });
+}
+function say(words, pitch = 1, rate = 1) {
+  if (muted || !window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(words); u.pitch = pitch; u.rate = rate; speechSynthesis.speak(u);
+}
 // Catch a racer crossing the clearing, taste it, say yuck, and lob it up the road.
 function yeti(r, dt) {
   if (r.held) {
@@ -322,6 +374,7 @@ function update(dt) {
   }
   me.d += me.v * dt;
   yeti(me, dt);
+  saucer(me, dt);
   me.sky += seg.curve * pace * dt * 40;              // sky swings as you turn
   if (flying && !flyingAt(me.d)) sfx.land();
   else if (!flying && flyingAt(me.d)) sfx.jump();
@@ -340,6 +393,13 @@ function update(dt) {
     }
   }
   const lap = 1 + Math.floor(me.d / LAP);
+  stands.forEach((at, k) => {
+    if (k % 2 === 0 && before < at - 14 && now >= at - 14) {
+      const words = TAUNTS[(k / 2 + lap - 1) % TAUNTS.length];
+      if (words === 'I just farted!') sfx.fart();
+      say(words, 1.8, 1.15);
+    }
+  });
   if (lap > me.lap) { me.lap = lap; if (lap <= LAPS) sfx.lap(); }
 
   for (const r of rivals) {
@@ -349,7 +409,8 @@ function update(dt) {
     r.d += r.v * dt;
     r.x = r.lane + Math.sin(r.d / 9000 + r.lane * 7) * .2;
     yeti(r, dt);
-    if (!me.held && !r.held && !flyingAt(me.d) && Math.abs(r.d - me.d) < 260 && Math.abs(r.x - me.x) < .24) {
+    saucer(r, dt);
+    if (!me.held && !r.held && !me.ufo && !r.ufo && !flyingAt(me.d) && Math.abs(r.d - me.d) < 260 && Math.abs(r.x - me.x) < .24) {
       const push = me.x >= r.x ? 1 : -1;
       me.x += push * dt * 2.5;
       if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; sfx.bump(); }
@@ -446,14 +507,28 @@ function reindeer(x, y, w, t) {
   disc('#ffd23f', 1.2, -.12, .14);
   g.restore();
 }
+function worldView(world, horizon) {
+  if (world.sky) {
+    const c = g.createLinearGradient(0, 0, 0, horizon);
+    c.addColorStop(0, world.sky[0]); c.addColorStop(1, world.sky[1]);
+    g.fillStyle = c; g.fillRect(0, 0, W, horizon);
+  }
+  g.fillStyle = world.hill; g.beginPath(); g.moveTo(0, horizon);
+  for (let x = 0; x <= W + 30; x += 30) {
+    const u = (x - me.sky * .6) / 90;
+    g.lineTo(x, horizon - H * .05 * (1.4 + Math.sin(u) + .6 * Math.sin(u * 2.7)));
+  }
+  g.lineTo(W, horizon); g.fill();
+  g.fillStyle = world.ground[0]; g.fillRect(0, horizon, W, H - horizon);
+}
 // Looking up the side of the planet: its stripes slide down as you climb.
 function planetFace(horizon) {
   const R = Math.max(W, H) * 1.1, cy = horizon + R;
   g.save(); g.beginPath(); g.arc(W/2, cy, R, 0, 7); g.clip();
-  g.fillStyle = '#d9844f'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#d9b877'; g.fillRect(0, 0, W, H);
   const gap = H * .22, move = (me.d / 25) % (gap * 3);
   for (let k = -4; k < 9; k++) {
-    g.strokeStyle = ['#c46a42','#eaa66a','#b5573c'][((k % 3) + 3) % 3]; g.lineWidth = gap * .5;
+    g.strokeStyle = ['#c9a562','#ecd49a','#b8955a'][((k % 3) + 3) % 3]; g.lineWidth = gap * .5;
     g.beginPath(); g.arc(W/2, horizon + k * gap + move + R, R, 0, 7); g.stroke();
   }
   g.restore();
@@ -462,9 +537,9 @@ function planetFace(horizon) {
 function ringPlanet(show) {
   g.save(); g.globalAlpha = clamp(show, 0, 1);
   const x = W * .08, y = H * .72, r = H * .55;
-  disc('#d9844f', x, y, r);
+  disc('#d9b877', x, y, r);
   g.beginPath(); g.arc(x, y, r, 0, 7); g.clip();
-  g.strokeStyle = '#b5573c'; g.lineWidth = r * .14;
+  g.strokeStyle = '#b8955a'; g.lineWidth = r * .14;
   const spin = (me.d / 200) % (r * .5);
   for (let k = -4; k < 5; k++) { g.beginPath(); g.ellipse(x, y + k * r * .5 + spin, r * 1.4, r * .25, -.2, 0, 7); g.stroke(); }
   g.restore();
@@ -490,12 +565,13 @@ function rock(x, y, r, turn) {
 // Inside the gas giant: bands of cloud all around, sliding past.
 function clouds(show) {
   g.save(); g.globalAlpha = clamp(show, 0, 1);
-  const band = H / 9, colors = ['#3d8f99','#6fc1b8','#d9efe0','#8fd0c2','#4aa3a8'];
+  const band = H / 9, colors = ['#c98f5a','#e8c9a0','#f6ead6','#d9a673','#b87a4e'];
   for (let k = -1; k < 11; k++) {
     g.fillStyle = colors[(k + 5) % 5]; g.beginPath(); g.moveTo(0, H);
     for (let x = 0; x <= W + 40; x += 40) g.lineTo(x, k * band + Math.sin(x / 120 + k * 2 + me.d / 5000) * band * .5);
     g.lineTo(W, H); g.fill();
   }
+  g.fillStyle = '#b8482f'; g.beginPath(); g.ellipse(W * .76, H * .3, H * .16, H * .09, 0, 0, 7); g.fill();   // the Great Red Spot
   g.restore();
 }
 function bubble(words, x, y, size) {
@@ -581,11 +657,18 @@ function draw() {
   const here = (me.d % LAP) / SEG;
   if (zoneNow === 'climb' || zoneNow === 'dive') planetFace(horizon);
   else if (zoneNow === 'gas') clouds(Math.min(1, (here - gasAt + 15) / 30, (gasAt + 230 - here) / 30));
+  else if (zoneNow === 'hop') { disc('#c98f5a', W * .15, H * .85, H * .2); }   // Jupiter, left behind
+  else if (track[Math.floor(me.d / SEG) % N].world) worldView(WORLDS[track[Math.floor(me.d / SEG) % N].world], horizon);
   else if (zoneNow === 'ring') ringPlanet(Math.min(1, (here - ringAt) / 25, (ringAt + 260 - here) / 25));
   else {
     g.fillStyle = '#c3d0ee'; g.fillRect(0, horizon, W, H - horizon);
     const away = climbAt - here;                 // the planet looms as you drive toward it
-    if (away > 0 && away < 220) disc('#d9844f', W/2, horizon + H * .05, H * (.1 + .32 * (1 - away / 220)));
+    if (away > 0 && away < 220) {
+      const r = H * (.1 + .32 * (1 - away / 220)), y = horizon + H * .05;
+      disc('#d9b877', W/2, y, r);
+      g.strokeStyle = '#f3e2b8'; g.lineWidth = r * .12;
+      g.beginPath(); g.ellipse(W/2, y - r * .35, r * 1.7, r * .3, -.1, 0, 7); g.stroke();
+    }
   }
 
   // project the road slices ahead of the camera
@@ -605,22 +688,25 @@ function draw() {
   }
   for (let n = DRAW - 1; n >= 0; n--) {          // far to near
     const i = (((base + n) % N) + N) % N, s = track[i], a = pts[n], b = pts[n + 1];
-    if (a.y <= horizon) continue;
+    if (a.y <= horizon || s.gap) continue;
     const ground = [a.y, b.y];
     const deck = {a: {...a, y: a.y - a.up * s.e0}, b: {...b, y: b.y - b.up * s.e1}};
     const band = Math.floor(i / 4) % 2;
-    g.fillStyle = s.ship ? '#23263a' : band ? '#c3d0ee' : '#d5e0f7';   // snow
+    g.fillStyle = s.world ? WORLDS[s.world].ground[band] : s.ship ? '#23263a' : band ? '#c3d0ee' : '#d5e0f7';   // snow
     if (!s.zone || s.zone === 'meteor') g.fillRect(0, b.y, W, a.y - b.y + 1);
     if (s.ramp) {                                  // sides of the raised ramp
       for (const side of [-1, 1])
         face('#2b7fb8', [[a.x + side * a.w * 1.1, ground[0]], [b.x + side * b.w * 1.1, ground[1]],
           [b.x + side * b.w * 1.1, deck.b.y], [a.x + side * a.w * 1.1, deck.a.y]]);
     }
+    if (s.zone === 'hop')                        // the thick rock of the asteroid under the road
+      face(band ? '#5b493f' : '#665247', [[a.x - a.w * 1.15, deck.a.y], [a.x + a.w * 1.15, deck.a.y],
+        [a.x + a.w * .6, a.y + a.up * 900], [a.x - a.w * .6, a.y + a.up * 900]]);
     if (s.zone === 'ring')
       for (const [wide, color] of [[2.6,'#8a6d4b'],[2.2,'#e8c98f'],[1.8,'#b08f63'],[1.45,'#f3dfb0']])
         quad(band ? color : color + 'cc', a.x, a.y, a.w * wide, b.x, b.y, b.w * wide);
     quad(band ? '#ff4d6d' : '#eef2ff', a.x, deck.a.y, a.w * 1.1, b.x, deck.b.y, b.w * 1.1);
-    quad(s.zone === 'ring' ? (band ? '#7a6248' : '#8b7152') : s.ship ? (band ? '#596078' : '#636b85') : band ? '#4a4f6e' : '#525878', a.x, deck.a.y, a.w, b.x, deck.b.y, b.w);
+    quad(s.zone === 'hop' ? (band ? '#806b5c' : '#8d7767') : s.zone === 'ring' ? (band ? '#7a6248' : '#8b7152') : s.ship ? (band ? '#596078' : '#636b85') : band ? '#4a4f6e' : '#525878', a.x, deck.a.y, a.w, b.x, deck.b.y, b.w);
     if (i < 4) quad('#fff', a.x, deck.a.y, a.w, b.x, deck.b.y, b.w);             // finish line
     else if (s.ramp) quad(i % 3 ? '#2ec4ff' : '#eef2ff', a.x, deck.a.y, a.w * .96, b.x, deck.b.y, b.w * .96);
     else if (!band) quad('#cfd4f0', a.x, deck.a.y, a.w * .02, b.x, deck.b.y, b.w * .02);
@@ -630,7 +716,7 @@ function draw() {
     const tall = s.ship ? 2600 : 300;            // ship walls, or low barriers outdoors
     for (const side of [-1, 1]) {
       const ax = a.x + side * a.w * 1.1, bx = b.x + side * b.w * 1.1;
-      face(s.ship ? (band ? '#3a4060' : '#454c70') : band ? '#ff4d6d' : '#eef2ff',
+      face(s.ship ? (band ? '#3a4060' : '#454c70') : s.zone === 'hop' ? (band ? '#a48d78' : '#8d7564') : band ? '#ff4d6d' : '#eef2ff',
         [[ax, deck.a.y], [bx, deck.b.y], [bx, deck.b.y - b.up * tall], [ax, deck.a.y - a.up * tall]]);
       if (s.ship && i % 16 < 6)                  // windows looking out to space
         face('#0b0d26', [[ax, deck.a.y - a.up * 900], [bx, deck.b.y - b.up * 900], [bx, deck.b.y - b.up * 1600], [ax, deck.a.y - a.up * 1600]]);
@@ -655,7 +741,7 @@ function draw() {
   const things = [];
   const add = (rel, paint) => { const at = spot(rel); if (at) things.push({rel, paint: () => paint(at)}); };
 
-  for (const r of rivals) if (!r.held || HELD - r.held >= THROW) add(ahead(r.d), at => {
+  for (const r of rivals) if (!r.ufo && (!r.held || HELD - r.held >= THROW)) add(ahead(r.d), at => {
     const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + r.x * at.w, y = at.y - airAt(r.d) * at.up * 700 - tossed(r) * at.up * 1500;
     tumble(x, y, w, r.spin, () => kart(x, y - hop(r.spin) * w * 3, w, r.color));
     if (w > 14) {
@@ -700,6 +786,39 @@ function draw() {
       if (e > 1.1) bubble('YUCK!', x - size * 2.1, Math.max(75, y - size * 2.3), Math.max(20, Math.min(34, size * .45)));
     }
   });
+  saucers.forEach((place_, i) => add(ahead(place_ * SEG), at => {
+    const caught = [me, ...rivals].find(o => o.ufo && o.which === i);
+    const bx = at.x + (caught ? caught.x : beamX(i)) * at.w, top = at.y - at.up * 2300, r = at.w * .34;
+    face(`rgba(140,255,170,${.3 + .1 * Math.sin(performance.now() / 80)})`,
+      [[bx - r * .3, top], [bx + r * .3, top], [bx + at.w * .28, at.y], [bx - at.w * .28, at.y]]);
+    g.fillStyle = 'rgba(140,255,170,.45)'; g.beginPath(); g.ellipse(bx, at.y, at.w * .28, at.w * .06, 0, 0, 7); g.fill();
+    if (caught) {                                 // rising up the beam, then set back down
+      const e = UFO - caught.ufo, up = clamp(Math.min(e / 1, (UFO - e) / .6), 0, 1);
+      const w = Math.min(at.w * .17, H * .1) * (1 - .5 * up);
+      const ky = at.y + (top - at.y) * up * .85;    // spin around the kart itself
+      g.save(); g.translate(bx, ky - w * .8); g.rotate(e * 6); g.translate(-bx, -(ky - w * .8));
+      kart(bx, ky, w, caught === me ? '#39d353' : caught.color, 0, false, caught === me ? 'santa' : 'elf');
+      g.restore();
+    }
+    g.fillStyle = '#7ee8ff'; g.beginPath(); g.ellipse(bx, top - r * .25, r * .45, r * .4, 0, Math.PI, 0); g.fill();
+    disc('#5ee06a', bx, top - r * .35, r * .16);                       // the alien pilot
+    g.fillStyle = '#aeb7d6'; g.beginPath(); g.ellipse(bx, top - r * .1, r, r * .28, 0, 0, 7); g.fill();
+    for (let k = -3; k <= 3; k++) disc((Math.floor(performance.now() / 150) + k) % 2 ? '#ffd23f' : '#ff4d6d', bx + k * r * .27, top - r * .08, r * .06);
+  }));
+  stands.forEach((place_, k) => { for (const side of [-1, 1]) add(ahead(place_ * SEG), at => {
+    const x = at.x + side * 1.75 * at.w, wide = at.w * .62, step = at.w * .17, e = at.w * .055;
+    for (let tier = 2; tier >= 0; tier--) {
+      const y = at.y - tier * step;
+      g.fillStyle = ['#8b5a33','#7a4d2c','#694124'][tier]; g.fillRect(x - wide / 2 + side * tier * at.w * .06, y - step * .7, wide, step * .7 + 1);
+      for (let n = -1; n <= 1; n++) {
+        const cheer = Math.abs(Math.sin(performance.now() / 160 + k + n * 2 + tier)) * e * .5;
+        elf(x + side * tier * at.w * .06 + n * wide * .3, y - step * .6 - cheer, e, (n + tier + k) % 3 === 0);
+      }
+    }
+    if (side === (k % 2 ? 1 : -1) && at.w > 90)
+      bubble(TAUNTS[(Math.floor(k / 2) + Math.floor(me.d / LAP)) % TAUNTS.length], clamp(x - side * at.w * .2, 130, W - 130),
+        Math.max(70, at.y - step * 3.4), clamp(at.w * .05, 11, 20));
+  }); });
   for (const m of meteors) add(ahead(m.at * SEG), at => {
     const now = phase(m), x = at.x + m.x * at.w, r = at.w * .15;
     if (now < FALL) {                            // red target grows while it falls
@@ -725,7 +844,7 @@ function draw() {
   things.sort((p, q) => q.rel - p.rel).forEach(o => o.paint());
 
   // falling snow (not inside the spaceship)
-  if (!track[at % N].ship) {
+  if (!track[at % N].ship && ['', 'neptune', 'earth'].includes(track[at % N].world)) {
     const now = performance.now() / 1000;
     g.fillStyle = '#fff';
     for (let i = 0; i < 80; i++) {
@@ -737,7 +856,7 @@ function draw() {
   const pw = W * kartSize() * (1 - .15 * tip);
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
   const my = H - H * .05 - air * H * .17;
-  if (!me.held || HELD - me.held >= THROW)
+  if (!me.ufo && (!me.held || HELD - me.held >= THROW))
     tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - (hop(me.spin) + tossed(me)) * H * .25, pw, '#39d353',
        state === 'race' ? readInput().steer : 0, me.boost > 0, 'santa'));
   hud();
@@ -761,8 +880,12 @@ function hud() {
     g.fillStyle = r.color; g.beginPath(); g.arc(bx + bw * ((r.d % LAP) / LAP), by + 2 * u, 5 * u, 0, 7); g.fill();
   }
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone;
+  const slice = Math.floor(me.d / SEG) % N, world = track[slice].world;
   if (state === 'race' && zoneNow)
-    text({climb:'▲ PLANET CLIMB ▲', ring:'RING RIDE!', dive:'▼ DIVE! ▼', gas:'GAS GIANT!', meteor:'⚠ METEOR SHOWER ⚠'}[zoneNow], W/2, H * .52, 24);
+    text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas:'JUPITER!', meteor:'⚠ METEOR SHOWER ⚠', hop:'ASTEROID HOP!'}[zoneNow], W/2, H * .52, 24);
+  else if (state === 'race' && world && track[(slice - 60 + N) % N].world !== world) text(WORLDS[world].name, W/2, H * .2, 30);
+  const ufoGap = Math.min(...saucers.map(a => (a - (me.d % LAP) / SEG + N) % N));
+  if (state === 'race' && !me.ufo && ufoGap > 4 && ufoGap < 90) text('UFO! DODGE THE BEAM', W/2, H * .62, 24);
   const yetiGap = yetiAt - (me.d % LAP) / SEG;
   if (state === 'race' && !me.held && yetiGap > 28 && yetiGap < 100) text('YETI! KEEP LEFT', W/2, H * .52, 26);
   if (state === 'ready') text('Tap Race to start', W/2, H * .3, 30);
