@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Comet Karts</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0d26;color:#fff;font:16px system-ui,sans-serif;overflow:hidden;touch-action:none}
+  body{display:flex;flex-direction:column;height:100dvh}
+  #bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:8px}
+  button,a.btn{font:600 16px system-ui,sans-serif;border:0;border-radius:10px;padding:10px 14px;background:#ffd23f;color:#0b0d26;text-decoration:none}
+  .alt{background:#343b73 !important;color:#fff !important}
+  #status{width:100%;text-align:center;font-size:14px;opacity:.85}
+  :fullscreen #status{display:none}
+  :fullscreen body{background:#0b0d26}
+  canvas{flex:1;min-height:0;width:100%;display:block}
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="connect">Connect board</button>
+  <button id="start">Race</button>
+  <button id="zero" class="alt">Zero</button>
+  <button id="flipx" class="alt">Flip ↔</button>
+  <button id="flipy" class="alt">Flip ↕</button>
+  <button id="tv" class="alt">TV mode</button>
+  <a class="btn alt" href="index.html">Space Explorer</a>
+  <div id="status">Lean left and right to steer. No board? Drag on the screen.</div>
+</div>
+<canvas id="c"></canvas>
+<script>
+const SERVICE = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+const MOTION  = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
+
+const $ = id => document.getElementById(id);
+const canvas = $('c'), g = canvas.getContext('2d');
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const clamp = (n, a = -1, b = 1) => Math.max(a, Math.min(b, n));
+
+let W = 0, H = 0, raw = null, zero = null, drag = null, device = null, audio = null;
+let flip = load('flip', {x:1, y:1});
+
+// ---------- track: a list of short road slices, each with a bend amount ----------
+const SEG = 200, LAPS = 3, VMAX = 12000, DRAW = 140, DEPTH = .84, CAMH = 1000, ROAD = 2000;
+const track = [];
+function stretch(length, curve) {            // bends ease in and out
+  for (let i = 0; i < length; i++)
+    track.push({curve: curve * Math.min(1, i / 30, (length - i) / 30), pad: null});
+}
+[[120,0],[150,2.5],[80,0],[120,-3],[100,-1],[90,0],[160,4],[80,0],[100,-4.5],[100,3],[110,0],[170,2],[120,0]]
+  .forEach(([n, c]) => stretch(n, c));
+const N = track.length, LAP = N * SEG;
+// Speed boosts: [first slice, position across the road]
+[[70,0],[300,-.5],[520,.5],[700,0],[960,-.45],[1180,.45],[1390,0]]
+  .forEach(([at, x]) => { for (let i = 0; i < 9; i++) track[(at + i) % N].pad = x; });
+
+// ---------- racers ----------
+let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0;
+function lineUp() {
+  me = {d: 0, x: 0, v: 0, boost: 0};
+  rivals = [
+    {name:'Zorp',  color:'#5ee06a', d: 500,  x:-.55, lane:-.55, skill:.86, v:0},
+    {name:'Beeper',color:'#ffa62b', d: 900,  x: .55, lane: .55, skill:.90, v:0},
+    {name:'Luna',  color:'#c77dff', d: 1300, x:-.1,  lane: 0,   skill:.93, v:0},
+  ];
+  clock = 0; place = 4;
+}
+lineUp();
+
+function beep(freq, dur = .15) {
+  if (!audio) return;
+  const o = audio.createOscillator(), v = audio.createGain();
+  o.frequency.value = freq; v.gain.value = .15;
+  v.gain.exponentialRampToValueAtTime(.001, audio.currentTime + dur);
+  o.connect(v).connect(audio.destination); o.start(); o.stop(audio.currentTime + dur);
+}
+
+// ---------- board ----------
+const angles = r => ({x: Math.atan2(r.x, r.up), y: Math.atan2(r.z, r.up)});
+function onMotion(e) {
+  const v = e.target.value;
+  if (v.byteLength < 12) return;
+  raw = {x: v.getInt16(0), up: v.getInt16(2), z: v.getInt16(4)};
+  if (!zero) zero = angles(raw);
+}
+async function connect() {
+  if (!navigator.bluetooth) { $('status').textContent = 'No Bluetooth here. Use Chrome on Android.'; return; }
+  try {
+    $('status').textContent = 'Pick TILTAGO from the list…';
+    device = await navigator.bluetooth.requestDevice({acceptAllDevices: true, optionalServices: [SERVICE]});
+    device.addEventListener('gattserverdisconnected', () => {
+      raw = null; zero = null;
+      $('status').textContent = 'Board disconnected. Tap Connect board again.';
+    });
+    const service = await (await device.gatt.connect()).getPrimaryService(SERVICE);
+    const motion = await service.getCharacteristic(MOTION);
+    zero = null;
+    motion.addEventListener('characteristicvaluechanged', onMotion);
+    await motion.startNotifications();
+    $('status').textContent = 'Connected. Stand level, tap Zero, then Race.';
+    try { await navigator.wakeLock.request('screen'); } catch {}
+  } catch (err) {
+    device?.gatt?.disconnect();
+    $('status').textContent = 'Could not connect: ' + err.message;
+  }
+}
+// steer: -1 left … 1 right.  gas: 1 leaning forward, -1 leaning back.
+function readInput() {
+  if (raw && zero) {
+    const a = angles(raw), full = 22 * Math.PI / 180;
+    return {steer: -clamp((a.x - zero.x) / full) * flip.x, gas: clamp((a.y - zero.y) / full) * flip.y};
+  }
+  if (drag) return {steer: clamp((drag.x - W/2) / (W * .25)), gas: 0};
+  return {steer: 0, gas: 0};
+}
+
+// ---------- game rules ----------
+function update(dt) {
+  if (state === 'count') {
+    const before = Math.ceil(countdown);
+    countdown -= dt;
+    if (Math.ceil(countdown) !== before) beep(countdown > 0 ? 440 : 880, countdown > 0 ? .15 : .5);
+    if (countdown <= 0) state = 'race';
+    return;
+  }
+  if (state !== 'race') return;
+  clock += dt;
+  const input = readInput();
+  const seg = track[Math.floor(me.d / SEG) % N];
+
+  if (seg.pad !== null && Math.abs(me.x - seg.pad) < .38) {
+    if (me.boost < 1) beep(1200, .25);
+    me.boost = 1.4;
+  }
+  me.boost = Math.max(0, me.boost - dt);
+  const off = Math.abs(me.x) > 1.05 && !me.boost;
+  const top = VMAX * (me.boost ? 1.4 : off ? .45 : 1 + .06 * input.gas) * (input.gas < -.4 ? .6 : 1);
+  me.v += clamp(top - me.v, -9000 * dt, (me.boost ? 14000 : 5000) * dt);   // drives by itself
+  const pace = me.v / VMAX;
+  me.x = clamp(me.x + dt * (input.steer * 2.2 * Math.min(1, pace * 1.5) - seg.curve * .17 * pace * pace), -1.8, 1.8);
+  me.d += me.v * dt;
+
+  for (const r of rivals) {
+    // Gentle catch-up: rivals ease off when far ahead and push when far behind.
+    const gap = r.d - me.d, help = gap > 6000 ? .91 : gap < -6000 ? 1.07 : 1;
+    r.v += clamp(VMAX * r.skill * help - r.v, -6000 * dt, 4500 * dt);
+    r.d += r.v * dt;
+    r.x = r.lane + Math.sin(r.d / 9000 + r.lane * 7) * .2;
+    if (Math.abs(r.d - me.d) < 260 && Math.abs(r.x - me.x) < .24) {
+      const push = me.x >= r.x ? 1 : -1;
+      me.x += push * dt * 2.5;
+      if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; beep(150, .1); }
+    }
+  }
+  place = 1 + rivals.filter(r => r.d > me.d).length;
+  if (me.d >= LAP * LAPS) {
+    state = 'done'; beep(place === 1 ? 990 : 520, .8);
+    const best = load('kartBest', 0);
+    if (!best || clock < best) save('kartBest', clock);
+  }
+}
+
+// ---------- drawing ----------
+// Kart half-width as a share of the road, limited so it stays small on wide screens.
+const kartSize = () => Math.min(.11, H * .13 / W);
+function quad(color, x1, y1, w1, x2, y2, w2) {
+  g.fillStyle = color; g.beginPath();
+  g.moveTo(x1 - w1, y1); g.lineTo(x1 + w1, y1); g.lineTo(x2 + w2, y2); g.lineTo(x2 - w2, y2); g.fill();
+}
+// A kart seen from behind. (x, y) is the ground under it, w is half its width.
+function kart(x, y, w, color, lean = 0, flame = false) {
+  g.save(); g.translate(x, y); g.scale(w, w); g.rotate(lean * .15);
+  const box = (c, bx, by, bw, bh) => { g.fillStyle = c; g.beginPath(); g.roundRect(bx, by, bw, bh, .08); g.fill(); };
+  const dot = (c, cx, cy, rad) => { g.fillStyle = c; g.beginPath(); g.arc(cx, cy, rad, 0, 7); g.fill(); };
+  g.fillStyle = '#0006'; g.beginPath(); g.ellipse(0, 0, 1.1, .2, 0, 0, 7); g.fill();
+  box('#15151f', -1.05, -.55, .42, .55); box('#15151f', .63, -.55, .42, .55);
+  box(color, -.75, -.7, 1.5, .5);
+  box('#2b2f52', -.55, -.85, 1.1, .2);
+  box('#eef2ff', -.33, -1.15, .66, .4);                   // driver's suit
+  dot('#eef2ff', 0, -1.42, .38); dot(color, 0, -1.42, .27); // helmet
+  for (const s of [-.35, .35]) {
+    dot('#555b80', s, -.3, .14);
+    if (flame) dot(Math.random() < .5 ? '#ff9f1c' : '#2ec4ff', s, -.22, .14 + Math.random() * .1);
+  }
+  g.restore();
+}
+
+function draw() {
+  g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
+  const horizon = H / 2;
+  const at = Math.floor(me.d / SEG), frac = (me.d / SEG) % 1;
+  // stars and a planet that drift as the road bends
+  const drift = me.d / 900;
+  g.fillStyle = '#fff';
+  for (let i = 0; i < 70; i++)
+    g.fillRect(((i * 137.5 - drift * track[at % N].curve * 4) % W + W) % W, (i * 71.3) % horizon, 2, 2);
+  g.fillStyle = '#c2457a'; g.beginPath(); g.arc(W * .8, horizon * .45, H * .07, 0, 7); g.fill();
+  g.fillStyle = '#1b1650'; g.fillRect(0, horizon, W, H - horizon);
+
+  // project the road slices ahead of the camera
+  const camZ = me.d - CAMH * DEPTH, base = Math.floor(camZ / SEG);
+  const part = camZ / SEG - base, pts = [];
+  let bend = 0, step = -track[((base % N) + N) % N].curve * part;
+  for (let n = 0; n <= DRAW; n++) {
+    const z = Math.max(1, (base + n) * SEG - camZ), scale = DEPTH / z;
+    pts.push({
+      x: W/2 + scale * (-me.x * ROAD - bend) * W/2,
+      y: horizon + scale * CAMH * H/2,
+      w: scale * ROAD * W/2
+    });
+    bend += step; step += track[(((base + n) % N) + N) % N].curve;
+  }
+  for (let n = DRAW - 1; n >= 0; n--) {          // far to near
+    const i = (((base + n) % N) + N) % N, s = track[i], a = pts[n], b = pts[n + 1];
+    if (a.y <= horizon) continue;
+    const band = Math.floor(i / 4) % 2;
+    g.fillStyle = band ? '#1b1650' : '#201a5c'; g.fillRect(0, b.y, W, a.y - b.y + 1);
+    quad(band ? '#ff4d6d' : '#eef2ff', a.x, a.y, a.w * 1.12, b.x, b.y, b.w * 1.12);
+    quad(band ? '#4a4f6e' : '#525878', a.x, a.y, a.w, b.x, b.y, b.w);
+    if (i < 4) quad('#fff', a.x, a.y, a.w, b.x, b.y, b.w);             // finish line
+    else if (!band) quad('#cfd4f0', a.x, a.y, a.w * .02, b.x, b.y, b.w * .02);
+    if (s.pad !== null)
+      quad(i % 3 ? '#ffd23f' : '#ff7b00', a.x + s.pad * a.w, a.y, a.w * .28, b.x + s.pad * b.w, b.y, b.w * .28);
+  }
+
+  // rivals, farthest first; rel = how far ahead of me on this lap
+  rivals.map(r => ({r, rel: ((r.d - me.d) % LAP + LAP + LAP/2) % LAP - LAP/2}))
+    .sort((p, q) => q.rel - p.rel)
+    .forEach(({r, rel}) => {
+      const k = (me.d + rel - base * SEG - (me.d - camZ - CAMH * DEPTH)) / SEG;
+      const n = Math.floor(k), t = k - n;
+      if (n < 0 || n >= DRAW || rel < -500) return;
+      const a = pts[n], b = pts[n + 1], mix = key => a[key] + (b[key] - a[key]) * t;
+      const w = mix('w') * kartSize(), x = mix('x') + r.x * mix('w'), y = mix('y');
+      kart(x, y, w, r.color);
+      if (w > 14) {
+        g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = `600 ${Math.min(20, w * .4)}px system-ui`;
+        g.fillText(r.name, x, y - w * 2);
+      }
+    });
+
+  kart(W/2, H - H * .05, W * kartSize(), '#2ec4ff',
+       state === 'race' ? readInput().steer : 0, me.boost > 0);
+  hud();
+}
+
+function hud() {
+  const u = Math.max(.8, Math.min(W / 700, H / 360));
+  const text = (s, x, y, size, align = 'center') => {
+    g.font = `800 ${size * u}px system-ui`; g.textAlign = align;
+    g.lineWidth = 5 * u; g.strokeStyle = '#0b0d26'; g.strokeText(s, x, y); g.fillStyle = '#fff'; g.fillText(s, x, y);
+  };
+  const lap = Math.min(LAPS, 1 + Math.floor(me.d / LAP));
+  const nth = ['1st','2nd','3rd','4th'][place - 1];
+  text(`Lap ${lap}/${LAPS}`, 12, 28 * u, 22, 'left');
+  text(nth, W - 12, 36 * u, 34, 'right');
+  text(clock.toFixed(1), W/2, 28 * u, 20);
+  // progress around the lap
+  const bx = W * .25, bw = W * .5, by = 40 * u;
+  g.fillStyle = '#fff5'; g.fillRect(bx, by, bw, 4 * u);
+  for (const r of [...rivals, {d: me.d, color: '#2ec4ff'}]) {
+    g.fillStyle = r.color; g.beginPath(); g.arc(bx + bw * ((r.d % LAP) / LAP), by + 2 * u, 5 * u, 0, 7); g.fill();
+  }
+  if (state === 'ready') text('Tap Race to start', W/2, H * .3, 30);
+  if (state === 'count') text(String(Math.ceil(countdown)), W/2, H * .35, 72);
+  if (state === 'race' && clock < 1) text('GO!', W/2, H * .35, 60);
+  if (state === 'race' && me.boost) text('BOOST!', W/2, H * .3, 34);
+  if (state === 'done') {
+    text(place === 1 ? 'You win!' : `You finished ${nth}`, W/2, H * .3, 40);
+    text(`Time ${clock.toFixed(1)}  ·  Best ${load('kartBest', clock).toFixed(1)}`, W/2, H * .3 + 36 * u, 22);
+  }
+}
+
+function frame(t) {
+  const dt = clamp((t - last) / 1000 || 0, 0, .05); last = t;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+
+function resize() {
+  const d = devicePixelRatio || 1;
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = W * d; canvas.height = H * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+}
+$('connect').onclick = connect;
+$('start').onclick = () => {
+  audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume();
+  lineUp(); state = 'count'; countdown = 3; beep(440);
+};
+$('zero').onclick = () => { if (raw) { zero = angles(raw); $('status').textContent = 'Zeroed.'; } };
+$('flipx').onclick = () => { flip.x *= -1; save('flip', flip); };
+$('flipy').onclick = () => { flip.y *= -1; save('flip', flip); };
+$('tv').onclick = async () => {
+  try {
+    if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    await document.documentElement.requestFullscreen();
+    await screen.orientation.lock('landscape');
+  } catch {}
+};
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && device?.gatt?.connected) navigator.wakeLock?.request('screen').catch(() => {});
+});
+const point = e => { const b = canvas.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top}; };
+canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); drag = point(e); };
+canvas.onpointermove = e => { if (drag) drag = point(e); };
+canvas.onpointerup = canvas.onpointercancel = () => drag = null;
+new ResizeObserver(resize).observe(canvas);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
