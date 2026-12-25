@@ -147,11 +147,15 @@ function rollAt(pos) {
   return c.dir * Math.PI * 2 * t * t * (3 - 2 * t);
 }
 // 10-13. The dwarf planets: Pluto or Haumea, then Makemake and its star shortcut, then Eris
+const orcusAt = stretch(200, 0);
 const plutoAt = stretch(200, 0);
 const FORK = 460, forkAt = stretch(FORK, 0);     // the road splits and joins again
+const quaoarAt = stretch(200, 0);
 const mkAt = stretch(560, 0), mkEnd = track.length;
+const gonggongAt = stretch(200, 0);
 const erisAt = stretch(200, 0);
 const gateAt = mkAt + 120;                     // the way into the star shortcut
+const sednaAt = stretch(200, 0);
 const oortAt = zone('oort', 460, 0);             // the Oort cloud, far beyond everything
 const sunAt = stretch(340, 0), sunIn = sunAt + 180;   // ...and drives into the Sun
 
@@ -211,6 +215,10 @@ const WORLDS = {
   haumea:  {name:'HAUMEA',  sky:['#12061c','#47244f'], ground:['#7d5f86','#896a92'], hill:'#4b3157', orb:'haumea'},
   ceres:   {name:'CERES',   sky:['#0b1420','#2c4a5e'], ground:['#6f7478','#7a8084'], hill:'#43494f', orb:'ceres'},
   makemake:{name:'MAKEMAKE',sky:['#1c0b0b','#5a2a22'], ground:['#9a5a42','#a8644a'], hill:'#6b3626', orb:'makemake'},
+  orcus:   {name:'ORCUS',   sky:['#071418','#1f4a52'], ground:['#7d98a0','#89a4ac'], hill:'#3f5e66', orb:'orcus'},
+  quaoar:  {name:'QUAOAR',  sky:['#140d22','#3d2f55'], ground:['#8a6a5a','#967464'], hill:'#54403a', orb:'quaoar'},
+  gonggong:{name:'GONGGONG',sky:['#1a0508','#4a1420'], ground:['#8c3b34','#98453c'], hill:'#5a2224', orb:'gonggong'},
+  sedna:   {name:'SEDNA',   sky:['#010104','#160a10'], ground:['#a3452f','#af4f37'], hill:'#632619', orb:'sedna'},
   uranus:  {name:'URANUS',  sky:['#238f8a','#bff5ee'], ground:['#9fdcd8','#b2e8e4'], hill:'#63bab5', orb:'uranus'},
   neptune: {name:'NEPTUNE', sky:['#14287a','#4a7fe0'], ground:['#9fd0f0','#b4def7'], hill:'#5c93d6'},
 };
@@ -222,9 +230,13 @@ paintWorld('mars', marsAt, hopAt);
 paintWorld('ceres', ceresAt, jupiterJump);
 paintWorld('uranus', uranusAt, iceAt);
 paintWorld('neptune', iceAt, kuiperAt);
-paintWorld('pluto', plutoAt, mkAt);
-paintWorld('makemake', mkAt, erisAt);
-paintWorld('eris', erisAt, oortAt);
+paintWorld('orcus', orcusAt, plutoAt);
+paintWorld('pluto', plutoAt, quaoarAt);
+paintWorld('quaoar', quaoarAt, mkAt);
+paintWorld('makemake', mkAt, gonggongAt);
+paintWorld('gonggong', gonggongAt, erisAt);
+paintWorld('eris', erisAt, sednaAt);
+paintWorld('sedna', sednaAt, oortAt);
 // Ice: patches of slices, with where each sits across the road and how wide it gets.
 function slick(at, x, wide, length) {
   for (let i = 0; i < length; i++) track[at + i].ice = {x, w: wide * (.4 + .6 * Math.sin(Math.PI * (i + .5) / length))};
@@ -1030,6 +1042,19 @@ function orb(kind, x, y, r) {
   } else if (kind === 'ceres') {
     disc('#8d949a', x, y, r); disc('#6f767d', x + r * .3, y + r * .25, r * .28); disc('#6f767d', x - r * .4, y + r * .35, r * .16);
     disc('#eafcff', x - r * .15, y - r * .2, r * .13); disc('#eafcff', x + r * .1, y - r * .3, r * .07);   // its famous bright spots
+  } else if (kind === 'orcus') {                 // grey-blue, with its big moon Vanth
+    disc('#b9ccd4', x, y, r); disc('#93a9b3', x - r * .2, y - r * .25, r * .3); disc('#e6f4f8', x + r * .35, y + r * .3, r * .18);
+    disc('#8d7b72', x - r * 1.9, y + r * .5, r * .42);
+  } else if (kind === 'quaoar') {                // small and brown, with a surprise ring
+    disc('#a98470', x, y, r * .85); disc('#8a6857', x + r * .2, y - r * .2, r * .26);
+    g.strokeStyle = '#d9d2ff'; g.lineWidth = r * .09; g.beginPath(); g.ellipse(x, y, r * 2, r * .55, .25, 0, 7); g.stroke();
+    disc('#a98470', x, y - r * .25, r * .55);
+  } else if (kind === 'gonggong') {              // deep red, with its moon Xiangliu
+    disc('#b8453a', x, y, r); disc('#8f2f2a', x - r * .3, y + r * .15, r * .34); disc('#d9695a', x + r * .3, y - r * .35, r * .2);
+    disc('#9b8a86', x + r * 1.75, y + r * .2, r * .2);
+  } else if (kind === 'sedna') {                 // very red, very alone: the Sun is just a bright dot
+    disc('#c8502f', x, y, r); disc('#a63c22', x + r * .25, y + r * .2, r * .34); disc('#e2734a', x - r * .35, y - r * .3, r * .2);
+    disc('rgba(255,240,180,.3)', x + W * .42, y - r * .4, r * .22); disc('#fff6c2', x + W * .42, y - r * .4, r * .09);
   } else if (kind === 'makemake') {
     disc('#c9714f', x, y, r); disc('#a9553a', x - r * .25, y + r * .2, r * .3); disc('#e39a78', x + r * .3, y - r * .3, r * .22);
   } else {
