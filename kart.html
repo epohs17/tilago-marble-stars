@@ -52,7 +52,7 @@ const track = [], jumps = [];
 function stretch(length, curve, ship = false) {   // bends ease in and out
   const start = track.length, ease = Math.min(30, length / 3);
   for (let i = 0; i < length; i++)
-    track.push({curve: curve * Math.min(1, i / ease, (length - i) / ease), pad: null, ramp: false, ship, e0: 0, e1: 0, rock: 0});
+    track.push({curve: curve * Math.min(1, i / ease, (length - i) / ease), pad: null, ramp: false, ship, e0: 0, e1: 0, rock: 0, zone: ''});
   return start;
 }
 // A jump: a ramp, then `air` slices of flight. rise = ramp height, peak = how high you soar.
@@ -76,6 +76,15 @@ for (let k = 0; k < 6; k++) track[rockStart + k * 4].rock = k + 1;
 stretch(40, 0);
 stretch(80, -7.5); stretch(80, 7.5);             // sharp S bend
 stretch(70, 0);
+function zone(name, length, curve) {
+  const at = stretch(length, curve);
+  for (let i = at; i < at + length; i++) track[i].zone = name;
+  return at;
+}
+const climbAt = zone('climb', 150, 0);           // up the side of the planet
+const ringAt  = zone('ring', 260, 2.5);          // all the way round on its rings
+const diveAt  = zone('dive', 100, 0);            // and back down
+stretch(40, 0);
 ramp();           stretch(110, 0);               // last jump
 const elfB = stretch(150, 2);  stretch(100, 0);
 const N = track.length, LAP = N * SEG;
@@ -86,6 +95,11 @@ const N = track.length, LAP = N * SEG;
 const gifts = [[elfA+30,-.45,-1],[elfA+65,.45,1],[elfA+100,0,-1],[elfB+40,.45,1],[elfB+75,-.45,-1],[elfB+110,.1,1]]
   .map(([at, x, side]) => ({at, x, side, hit: -1}));
 const leaps = [95, shipStart + 385];          // where Comet the reindeer bounds over the road
+// How far the view tips to look up the planet (0 = level road).
+function tiltAt(d) {
+  const at = (d % LAP) / SEG, fade = (from, len) => Math.max(0, Math.min(1, (at - from) / 35, (from + len - at) / 35));
+  return Math.max(fade(climbAt, 150), fade(diveAt, 100) * .6);
+}
 // How high off the road you are (0 = on the ground), on a ramp or in the air.
 function airAt(d) {
   const at = (d % LAP) / SEG;
@@ -103,7 +117,7 @@ const flyingAt = d => jumps.some(j => (d % LAP) / SEG >= j.at && (d % LAP) / SEG
 // ---------- racers ----------
 let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0;
 function lineUp() {
-  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1};
+  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0};
   rivals = [
     {name:'Zorp',  color:'#2e9bff', d: 500,  x:-.55, lane:-.55, skill:.95, v:0},
     {name:'Beeper',color:'#ffa62b', d: 900,  x: .55, lane: .55, skill:.99, v:0},
@@ -153,7 +167,7 @@ const sfx = {
   boost:  () => { noise(300, 4000, .9, .4); tone(200, 900, .6, 'square', .06); },
   jump:   () => { tone(250, 900, .5, 'triangle', .2); noise(600, 2500, .5); },
   land:   () => { tone(140, 40, .25, 'sine', .4); noise(300, 80, .2, .3); },
-  scrape: () => noise(2500, 1200, .25, .2),
+  boing:  () => tone(160, 520, .2, 'triangle', .25),
   bump:   () => tone(180, 60, .18, 'square', .15),
   rock:   () => { noise(120, 60, 1.4, .9); tone(70, 35, 1.2, 'sawtooth', .15); },
   crash:  () => { noise(900, 150, .35, .6); tone(500, 120, .35, 'square', .12); },
@@ -238,11 +252,12 @@ function update(dt) {
   me.x += dt * (input.steer * 2.8 * Math.min(1, pace * 1.5) + (flying ? 0 : seg.curve * .17 * pace * pace));
   // Barriers: you can scrape along them but never leave the track.
   const edge = 1 - kartSize();
+  me.x += me.kick * dt; me.kick *= Math.exp(-5 * dt);      // the bounce fades out
   me.scrape = Math.max(0, me.scrape - dt);
-  if (Math.abs(me.x) > edge) {
-    me.x = clamp(me.x, -edge, edge);
-    if (me.v > VMAX * .65) me.v -= 12000 * dt;      // scraping costs speed
-    if (!me.scrape) { sfx.scrape(); me.scrape = .25; }
+  if (Math.abs(me.x) > edge) {                             // bumper walls: spring back onto the road
+    const side = Math.sign(me.x);
+    me.x = side * edge; me.kick = -side * 2.4;
+    if (!me.scrape) { me.v *= .9; sfx.boing(); me.scrape = .35; }
   }
   me.d += me.v * dt;
   me.sky += seg.curve * pace * dt * 40;              // sky swings as you turn
@@ -367,6 +382,29 @@ function reindeer(x, y, w, t) {
   disc('#ffd23f', 1.2, -.12, .14);
   g.restore();
 }
+// Looking up the side of the planet: its stripes slide down as you climb.
+function planetFace(horizon) {
+  const R = Math.max(W, H) * 1.1, cy = horizon + R;
+  g.save(); g.beginPath(); g.arc(W/2, cy, R, 0, 7); g.clip();
+  g.fillStyle = '#d9844f'; g.fillRect(0, 0, W, H);
+  const gap = H * .22, move = (me.d / 25) % (gap * 3);
+  for (let k = -4; k < 9; k++) {
+    g.strokeStyle = ['#c46a42','#eaa66a','#b5573c'][((k % 3) + 3) % 3]; g.lineWidth = gap * .5;
+    g.beginPath(); g.arc(W/2, horizon + k * gap + move + R, R, 0, 7); g.stroke();
+  }
+  g.restore();
+}
+// The planet you circle while driving on its rings. It sits on the inside of the turn (left).
+function ringPlanet(show) {
+  g.save(); g.globalAlpha = clamp(show, 0, 1);
+  const x = W * .08, y = H * .72, r = H * .55;
+  disc('#d9844f', x, y, r);
+  g.beginPath(); g.arc(x, y, r, 0, 7); g.clip();
+  g.strokeStyle = '#b5573c'; g.lineWidth = r * .14;
+  const spin = (me.d / 200) % (r * .5);
+  for (let k = -4; k < 5; k++) { g.beginPath(); g.ellipse(x, y + k * r * .5 + spin, r * 1.4, r * .25, -.2, 0, 7); g.stroke(); }
+  g.restore();
+}
 // A kart seen from behind. (x, y) is the ground under it, w is half its width.
 function kart(x, y, w, color, lean = 0, flame = false, hat = 'elf') {
   g.save(); g.translate(x, y); g.scale(w, w); g.rotate(lean * .15);
@@ -394,14 +432,21 @@ function kart(x, y, w, color, lean = 0, flame = false, hat = 'elf') {
 
 function draw() {
   g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
-  const horizon = H / 2;
+  const tip = tiltAt(me.d), horizon = H * (.5 - .4 * tip), zoneNow = track[Math.floor(me.d / SEG) % N].zone;
   const at = Math.floor(me.d / SEG), frac = (me.d / SEG) % 1;
   // stars and a planet that drift as the road bends
   g.fillStyle = '#fff';
   for (let i = 0; i < 70; i++)
     g.fillRect(((i * 137.5 + me.sky) % W + W) % W, (i * 71.3) % horizon, 2, 2);
   g.fillStyle = '#c2457a'; g.beginPath(); g.arc(W * .8, horizon * .45, H * .07, 0, 7); g.fill();
-  g.fillStyle = '#c3d0ee'; g.fillRect(0, horizon, W, H - horizon);
+  const here = (me.d % LAP) / SEG;
+  if (zoneNow === 'climb' || zoneNow === 'dive') planetFace(horizon);
+  else if (zoneNow === 'ring') ringPlanet(Math.min(1, (here - ringAt) / 25, (ringAt + 260 - here) / 25));
+  else {
+    g.fillStyle = '#c3d0ee'; g.fillRect(0, horizon, W, H - horizon);
+    const away = climbAt - here;                 // the planet looms as you drive toward it
+    if (away > 0 && away < 220) disc('#d9844f', W/2, horizon + H * .05, H * (.1 + .32 * (1 - away / 220)));
+  }
 
   // project the road slices ahead of the camera
   const air = airAt(me.d), camY = CAMH + air * 500;
@@ -412,8 +457,8 @@ function draw() {
     const z = Math.max(1, (base + n) * SEG - camZ), scale = DEPTH / z;
     pts.push({
       x: W/2 + scale * (-me.x * ROAD - bend) * W/2,
-      y: horizon + scale * camY * H/2,
-      w: scale * ROAD * W/2,
+      y: horizon + scale * camY * (H - horizon),
+      w: scale * ROAD * W/2 * (1 - .5 * tip),
       up: scale * H/2            // screen pixels per unit of height
     });
     bend += step; step += track[(((base + n) % N) + N) % N].curve;
@@ -424,14 +469,18 @@ function draw() {
     const ground = [a.y, b.y];
     const deck = {a: {...a, y: a.y - a.up * s.e0}, b: {...b, y: b.y - b.up * s.e1}};
     const band = Math.floor(i / 4) % 2;
-    g.fillStyle = s.ship ? '#23263a' : band ? '#c3d0ee' : '#d5e0f7';   // snow g.fillRect(0, b.y, W, a.y - b.y + 1);
+    g.fillStyle = s.ship ? '#23263a' : band ? '#c3d0ee' : '#d5e0f7';   // snow
+    if (!s.zone) g.fillRect(0, b.y, W, a.y - b.y + 1);
     if (s.ramp) {                                  // sides of the raised ramp
       for (const side of [-1, 1])
         face('#2b7fb8', [[a.x + side * a.w * 1.1, ground[0]], [b.x + side * b.w * 1.1, ground[1]],
           [b.x + side * b.w * 1.1, deck.b.y], [a.x + side * a.w * 1.1, deck.a.y]]);
     }
+    if (s.zone === 'ring')
+      for (const [wide, color] of [[2.6,'#8a6d4b'],[2.2,'#e8c98f'],[1.8,'#b08f63'],[1.45,'#f3dfb0']])
+        quad(band ? color : color + 'cc', a.x, a.y, a.w * wide, b.x, b.y, b.w * wide);
     quad(band ? '#ff4d6d' : '#eef2ff', a.x, deck.a.y, a.w * 1.1, b.x, deck.b.y, b.w * 1.1);
-    quad(s.ship ? (band ? '#596078' : '#636b85') : band ? '#4a4f6e' : '#525878', a.x, deck.a.y, a.w, b.x, deck.b.y, b.w);
+    quad(s.zone === 'ring' ? (band ? '#7a6248' : '#8b7152') : s.ship ? (band ? '#596078' : '#636b85') : band ? '#4a4f6e' : '#525878', a.x, deck.a.y, a.w, b.x, deck.b.y, b.w);
     if (i < 4) quad('#fff', a.x, deck.a.y, a.w, b.x, deck.b.y, b.w);             // finish line
     else if (s.ramp) quad(i % 3 ? '#2ec4ff' : '#eef2ff', a.x, deck.a.y, a.w * .96, b.x, deck.b.y, b.w * .96);
     else if (!band) quad('#cfd4f0', a.x, deck.a.y, a.w * .02, b.x, deck.b.y, b.w * .02);
@@ -467,7 +516,7 @@ function draw() {
   const add = (rel, paint) => { const at = spot(rel); if (at) things.push({rel, paint: () => paint(at)}); };
 
   for (const r of rivals) add(ahead(r.d), at => {
-    const w = at.w * kartSize(), x = at.x + r.x * at.w, y = at.y - airAt(r.d) * at.up * 700;
+    const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + r.x * at.w, y = at.y - airAt(r.d) * at.up * 700;
     kart(x, y, w, r.color);
     if (w > 14) {
       g.fillStyle = '#0b0d26'; g.textAlign = 'center'; g.font = `700 ${Math.min(20, w * .4)}px system-ui`;
@@ -501,7 +550,7 @@ function draw() {
     }
   }
 
-  const pw = W * kartSize();
+  const pw = W * kartSize() * (1 - .15 * tip);
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
   kart(W/2, H - H * .05 - air * H * .17, pw, '#39d353',
        state === 'race' ? readInput().steer : 0, me.boost > 0, 'santa');
@@ -525,6 +574,9 @@ function hud() {
   for (const r of [...rivals, {d: me.d, color: '#39d353'}]) {
     g.fillStyle = r.color; g.beginPath(); g.arc(bx + bw * ((r.d % LAP) / LAP), by + 2 * u, 5 * u, 0, 7); g.fill();
   }
+  const zoneNow = track[Math.floor(me.d / SEG) % N].zone;
+  if (state === 'race' && zoneNow)
+    text({climb:'▲ PLANET CLIMB ▲', ring:'RING RIDE!', dive:'▼ DIVE! ▼'}[zoneNow], W/2, H * .52, 24);
   if (state === 'ready') text('Tap Race to start', W/2, H * .3, 30);
   if (state === 'count') text(String(Math.ceil(countdown)), W/2, H * .35, 72);
   if (state === 'race' && clock < 1) text('GO!', W/2, H * .35, 60);
