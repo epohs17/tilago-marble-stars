@@ -43,7 +43,7 @@
     <button id="join">Join</button>
     <button id="leave" class="alt" hidden>Leave</button>
   </div>
-  <div id="status">Lean left and right to steer. No board? Turn your phone sideways, tilt it to steer or use the on-screen buttons.</div>
+  <div id="status">Lean left and right to steer. No board? Turn your phone sideways, tilt it to steer swipe (sideways to steer, up to boost, down to slow) or use the buttons.</div>
 </div>
 <canvas id="c"></canvas>
 <script src="peerjs.min.js"></script>
@@ -57,7 +57,7 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const clamp = (n, a = -1, b = 1) => Math.max(a, Math.min(b, n));
 
-let W = 0, H = 0, raw = null, zero = null, drag = null, device = null, audio = null;
+let W = 0, H = 0, raw = null, zero = null, device = null, audio = null;
 let flip = load('flip', {x:1, y:1});
 
 // ---------- track: a list of short road slices, each with a bend amount ----------
@@ -454,16 +454,32 @@ function readInput() {
     const a = angles(raw), deg = Math.PI / 180;       // 12° of lean = full steering
     return {steer: -clamp((a.x - zero.x) / (12 * deg)) * flip.x, gas: clamp((a.y - zero.y) / (14 * deg)) * flip.y};
   }
-  if (showPads()) {                                  // on-screen buttons win while held, otherwise tilt
-    const held = heldPads(), tap = performance.now() - tapped < 200;
-    const lean = tilt === null ? 0 : clamp((tilt - tiltZero) / (20 * Math.PI / 180)) * flip.x;
-    return {steer: held.left || held.right ? (held.right ? 1 : 0) - (held.left ? 1 : 0) : lean, gas: held.boost || tap ? 1 : 0};
+  // No board: a held button wins, then a swipe, then tilting the phone.
+  const held = showPads() ? heldPads() : {}, swipe = swiping(), now = performance.now();
+  const lean = tilt === null ? 0 : clamp((tilt - tiltZero) / (20 * Math.PI / 180)) * flip.x;
+  return {
+    steer: held.left || held.right ? (held.right ? 1 : 0) - (held.left ? 1 : 0) : swipe.steer ?? lean,
+    gas: held.boost || now - tapped < 200 || swipe.gas > 0 ? 1 : swipe.gas < 0 ? -1 : 0,
+  };
+}
+// ---------- swipes ----------
+// Slide a finger sideways to steer, up to boost, down to slow. A quick flick carries on briefly.
+const SWIPE_FULL = 70, SWIPE_MIN = 16, SWIPE_UP = 40;         // pixels
+let flick = {steer: null, gas: 0, until: 0};
+const onPad = f => showPads() && Object.values(pads()).some(p => Math.hypot(f.x - p.x, f.y - p.y) < p.r * 1.2);
+function gesture(from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  return {
+    steer: Math.abs(dx) > SWIPE_MIN ? clamp(dx / SWIPE_FULL) : null,
+    gas: Math.abs(dy) > SWIPE_UP && Math.abs(dy) > Math.abs(dx) * .6 ? (dy < 0 ? 1 : -1) : 0,
+  };
+}
+function swiping() {
+  for (const f of fingers.values()) if (f.from && !onPad(f.from)) {
+    const now = gesture(f.from, f);
+    if (now.steer !== null || now.gas) return now;
   }
-  if (tilt !== null) {                               // no board: turn the phone like a steering wheel
-    return {steer: clamp((tilt - tiltZero) / (20 * Math.PI / 180)) * flip.x, gas: performance.now() - tapped < 200 ? 1 : 0};
-  }
-  if (drag) return {steer: clamp((drag.x - W/2) / (W * .25)), gas: 0};
-  return {steer: 0, gas: 0};
+  return performance.now() < flick.until ? flick : {steer: null, gas: 0};
 }
 // ---------- touch buttons ----------
 let touchOn = load('touch', navigator.maxTouchPoints > 0);
@@ -1834,7 +1850,7 @@ function hud() {
         g.globalAlpha = held[name] ? .75 : .35; disc(name === 'boost' ? (me.cool ? '#6b7099' : '#ffd23f') : '#eef2ff', p.x, p.y, p.r); g.globalAlpha = 1;
         text(name === 'boost' && me.cool ? String(Math.ceil(me.cool)) : p.label, p.x, p.y + 7 * u, name === 'boost' ? 16 : 24);
       }
-    } else text(me.cool ? `Boost in ${Math.ceil(me.cool)}` : 'Lean forward to BOOST', 12, H - 12, 16, 'left');
+    } else text(me.cool ? `Boost in ${Math.ceil(me.cool)}` : raw ? 'Lean forward to BOOST' : 'Swipe up to BOOST', 12, H - 12, 16, 'left');
     for (let k = 8; k < 70; k++) {             // warn before sharp turns
       const c = track[(Math.floor(me.d / SEG) + k) % N].curve;
       if (Math.abs(c) > 5) { text(c > 0 ? '◀◀ SHARP LEFT' : 'SHARP RIGHT ▶▶', W/2, H * .42, 26); break; }
@@ -1919,12 +1935,20 @@ document.addEventListener('visibilitychange', () => {
 });
 const point = e => { const b = canvas.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top}; };
 canvas.onpointerdown = e => {
-  canvas.setPointerCapture(e.pointerId); drag = point(e); fingers.set(e.pointerId, drag);
-  if (!showPads()) tapped = performance.now();         // with buttons showing, only BOOST boosts
+  canvas.setPointerCapture(e.pointerId);
+  const p = point(e); fingers.set(e.pointerId, {...p, from: p, at: performance.now()});
   if (tilt !== null && state === 'race' && !raw) landscape();
 };
-canvas.onpointermove = e => { if (fingers.has(e.pointerId)) { drag = point(e); fingers.set(e.pointerId, drag); } };
-canvas.onpointerup = canvas.onpointercancel = e => { fingers.delete(e.pointerId); if (!fingers.size) drag = null; };
+canvas.onpointermove = e => { const f = fingers.get(e.pointerId); if (f) fingers.set(e.pointerId, {...f, ...point(e)}); };
+canvas.onpointerup = e => {
+  const f = fingers.get(e.pointerId);
+  fingers.delete(e.pointerId);
+  if (!f || onPad(f.from)) return;
+  const to = point(e), now = performance.now(), g = gesture(f.from, to);
+  if (Math.hypot(to.x - f.from.x, to.y - f.from.y) < 12) { if (!showPads()) tapped = now; }   // a tap boosts
+  else if (now - f.at < 300) flick = {...g, until: now + (g.gas ? 220 : 320)};
+};
+canvas.onpointercancel = e => fingers.delete(e.pointerId);
 const touchLabel = () => $('touch').textContent = touchOn ? 'Touch: on' : 'Touch: off';
 $('touch').onclick = () => { touchOn = !touchOn; save('touch', touchOn); touchLabel(); };
 touchLabel();
