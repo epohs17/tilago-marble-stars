@@ -98,15 +98,17 @@ for (let i = gasAt + 230; i < hopAt; i++) track[i].zone = 'gas';
 for (const j of jumps)                           // empty space between the asteroids
   if (j.at >= hopAt && j.at <= hopEnd) for (let i = j.at + 3; i < j.at + j.air - 8; i++) track[i].gap = true;
 ramp();           stretch(110, 0);               // last jump
+const cometAt = stretch(260, 0) + 60;             // where Comet swoops down
 const meteorAt = zone('meteor', 260, 0);
-const yetiAt = stretch(170, 0) + 90, grabAt = yetiAt - 26;   // the yeti's clearing
-const elfB = stretch(150, 2);  stretch(100, 0);
+const yetiRun = stretch(290, 0);                 // two yetis: one on the right, then one on the left
+const yetis = [{at: yetiRun + 90, grab: yetiRun + 64, side: 1}, {at: yetiRun + 200, grab: yetiRun + 174, side: -1}];
+const elfB = stretch(330, 2);  stretch(100, 0);
 const N = track.length, LAP = N * SEG;
 // Speed strips: [first slice, position across the road]
 [[60,0],[230,.45],[640,-.45],[shipStart+130,.4],[shipStart+260,-.4],[N-190,0]]
   .forEach(([at, x]) => { for (let i = 0; i < 9; i++) track[(at + i) % N].pad = x; });
 // Elves on the barriers lob presents: [slice where it lands, spot across the road, elf's side]
-const gifts = [[elfA+30,-.45,-1],[elfA+65,.45,1],[elfA+100,0,-1],[elfB+40,.45,1],[elfB+75,-.45,-1],[elfB+110,.1,1]]
+const gifts = [[elfA+30,-.45,-1],[elfA+65,.45,1],[elfA+100,0,-1],...[.45,-.45,.1,-.5,.5,-.1,.4,-.4,0].map((x, i) => [elfB + 40 + i * 32, x, i % 2 ? -1 : 1])]
   .map(([at, x, side]) => ({at, x, side, hit: -1}));
 const leaps = [95, shipStart + 385];          // where Comet the reindeer bounds over the road
 // Falling asteroids: each spot gets hit again every few seconds.
@@ -161,14 +163,14 @@ const flyingAt = d => jumps.some(j => (d % LAP) / SEG >= j.at && (d % LAP) / SEG
 // ---------- racers ----------
 let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0;
 function lineUp() {
-  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0};
+  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0};
   rivals = [
     {name:'Zorp',  color:'#2e9bff', d: 500,  x:-.55, lane:-.55, skill:.95, v:0},
     {name:'Beeper',color:'#ffa62b', d: 900,  x: .55, lane: .55, skill:.99, v:0},
     {name:'Luna',  color:'#c77dff', d: 1300, x:-.1,  lane: 0,   skill:1.03, v:0},
   ];
   clock = 0; place = 4;
-  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; });
+  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; r.fly = 0; });
   gifts.forEach(q => q.hit = -1);
 }
 lineUp();
@@ -278,8 +280,31 @@ function readInput() {
 }
 
 // ---------- game rules ----------
+// Comet scoops you up, carries you over the track and lets go with a burst of speed.
+const FLY = 3, CARRY = 130;                      // seconds, slices
+const cometX = () => Math.sin(clock * 1.5) * .6;
+const flyHeight = r => r.fly ? Math.min(1, (FLY - r.fly) * 2, r.fly * 2) * 2.2 : 0;
+function comet(r, dt) {
+  const near = r === me || Math.abs(r.d - me.d) < 60 * SEG;
+  if (r.fly) {
+    r.fly = Math.max(0, r.fly - dt);
+    r.d = r.flyD + (1 - r.fly / FLY) * CARRY * SEG; r.v = VMAX;
+    if (!r.fly) {
+      r.safe = 2; r.v = VMAX * 1.35; if (r === me) r.boost = 2.5;
+      if (near) { sfx.land(); sfx.boost(); }
+    }
+    return;
+  }
+  if (r.held || r.ufo || r.spin) return;
+  const was = ((r.d - r.v * dt) % LAP) / SEG, is = (r.d % LAP) / SEG;
+  if (was < cometAt && is >= cometAt && Math.abs(r.x - cometX()) < .34) {
+    r.fly = FLY; r.flyD = r.d; r.boost = 0; r.kick = 0;
+    if (near) { sfx.bells(); sfx.jump(); }
+  }
+}
 // Caught in a beam: pulled up into the saucer, then dropped back on the road.
 function saucer(r, dt) {
+  if (r.fly) return;
   const near = r === me || Math.abs(r.d - me.d) < 60 * SEG;
   if (r.ufo) {
     r.ufo = Math.max(0, r.ufo - dt); r.v = VMAX * .5; r.d = r.holdD;
@@ -303,6 +328,7 @@ function say(words, pitch = 1, rate = 1) {
 }
 // Catch a racer crossing the clearing, taste it, say yuck, and lob it up the road.
 function yeti(r, dt) {
+  if (r.fly) return;
   if (r.held) {
     const before = HELD - r.held;
     r.held = Math.max(0, r.held - dt);
@@ -318,11 +344,13 @@ function yeti(r, dt) {
     return;
   }
   const was = ((r.d - r.v * dt) % LAP) / SEG, is = (r.d % LAP) / SEG;
-  const busy = r !== me && [me, ...rivals].some(o => o.held);
-  if (!busy && (r === me || (!r.safe && armOut())) && was < grabAt && is >= grabAt && r.x > -.15) {
+  yetis.forEach((y, i) => {
+    const busy = r !== me && [me, ...rivals].some(o => o.held && o.yetiNo === i);
+    if (r.held || busy || !(r === me || (!r.safe && armOut())) || was >= y.grab || is < y.grab || r.x * y.side <= -.15) return;
+    r.yetiNo = i;
     r.held = HELD; r.grabD = r.d; r.grabX = r.x; r.boost = 0; r.kick = 0; r.spin = 0;
     sfx.grab();
-  }
+  });
 }
 function update(dt) {
   if (state === 'count') {
@@ -339,7 +367,7 @@ function update(dt) {
 
   const flying = flyingAt(me.d);
   me.spin = Math.max(0, me.spin - dt); me.safe = Math.max(0, me.safe - dt);
-  if (!me.safe && !flying && struck(me.d, me.x)) {
+  if (!me.safe && !flying && !me.fly && struck(me.d, me.x)) {
     me.spin = 1.3; me.safe = 2.5; me.v *= .6; me.boost = 0; sfx.boom(); sfx.spin();
   }
   for (const m of meteors) {                     // impacts you can hear nearby
@@ -348,9 +376,9 @@ function update(dt) {
   }
   for (const r of rivals) {
     r.spin = Math.max(0, r.spin - dt); r.safe = Math.max(0, r.safe - dt);
-    if (!r.safe && struck(r.d, r.x)) { r.spin = 1.3; r.safe = 2.5; r.v *= .6; }
+    if (!r.safe && !r.fly && struck(r.d, r.x)) { r.spin = 1.3; r.safe = 2.5; r.v *= .6; }
   }
-  if (!flying && seg.pad !== null && Math.abs(me.x - seg.pad) < .38) {
+  if (!flying && !me.fly && seg.pad !== null && Math.abs(me.x - seg.pad) < .38) {
     if (me.boost < 1) sfx.boost();
     me.boost = Math.max(me.boost, 1.4);
   }
@@ -375,6 +403,7 @@ function update(dt) {
   me.d += me.v * dt;
   yeti(me, dt);
   saucer(me, dt);
+  comet(me, dt);
   me.sky += seg.curve * pace * dt * 40;              // sky swings as you turn
   if (flying && !flyingAt(me.d)) sfx.land();
   else if (!flying && flyingAt(me.d)) sfx.jump();
@@ -384,7 +413,7 @@ function update(dt) {
   const thisLap = Math.floor(me.d / LAP);
   for (const q of gifts) {
     if (before < q.at - 90 && now >= q.at - 90) sfx.laugh();
-    if (q.hit !== thisLap && before < q.at && now >= q.at && Math.abs(me.x - q.x) < .22) {
+    if (!me.fly && q.hit !== thisLap && before < q.at && now >= q.at && Math.abs(me.x - q.x) < .22) {
       q.hit = thisLap; me.v *= .45; me.boost = 0; sfx.crash();
     }
     for (const r of rivals) {
@@ -410,7 +439,8 @@ function update(dt) {
     r.x = r.lane + Math.sin(r.d / 9000 + r.lane * 7) * .2;
     yeti(r, dt);
     saucer(r, dt);
-    if (!me.held && !r.held && !me.ufo && !r.ufo && !flyingAt(me.d) && Math.abs(r.d - me.d) < 260 && Math.abs(r.x - me.x) < .24) {
+    comet(r, dt);
+    if (!me.held && !r.held && !me.ufo && !r.ufo && !me.fly && !r.fly && !flyingAt(me.d) && Math.abs(r.d - me.d) < 260 && Math.abs(r.x - me.x) < .24) {
       const push = me.x >= r.x ? 1 : -1;
       me.x += push * dt * 2.5;
       if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; sfx.bump(); }
@@ -485,6 +515,13 @@ function present(x, y, w, spin, color) {
   g.fillStyle = '#ffd23f'; g.fillRect(-.2, -1, .4, 2); g.fillRect(-1, -.2, 2, .4);
   disc('#ffd23f', -.3, -1.2, .3); disc('#ffd23f', .3, -1.2, .3);
   g.restore();
+}
+// Comet flying overhead with two ropes down to the kart at (x, y).
+function carry(x, y, w) {
+  const top = y - w * 2.9;
+  g.strokeStyle = '#ffd23f'; g.lineWidth = Math.max(1, w * .08); g.beginPath();
+  g.moveTo(x - w * .7, y - w * .6); g.lineTo(x, top); g.lineTo(x + w * .7, y - w * .6); g.stroke();
+  reindeer(x, top - w * .3, w * .85, .5 + Math.sin(performance.now() / 150) * .1);
 }
 // Comet, side view, leaping left to right.
 function reindeer(x, y, w, t) {
@@ -672,7 +709,7 @@ function draw() {
   }
 
   // project the road slices ahead of the camera
-  const air = airAt(me.d), camY = CAMH + air * 500;
+  const air = airAt(me.d) + flyHeight(me), camY = CAMH + air * 500;
   const camZ = me.d - CAMH * DEPTH, base = Math.floor(camZ / SEG);
   const part = camZ / SEG - base, pts = [];
   let bend = 0, step = -track[((base % N) + N) % N].curve * part;
@@ -742,8 +779,9 @@ function draw() {
   const add = (rel, paint) => { const at = spot(rel); if (at) things.push({rel, paint: () => paint(at)}); };
 
   for (const r of rivals) if (!r.ufo && (!r.held || HELD - r.held >= THROW)) add(ahead(r.d), at => {
-    const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + r.x * at.w, y = at.y - airAt(r.d) * at.up * 700 - tossed(r) * at.up * 1500;
+    const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + r.x * at.w, y = at.y - (airAt(r.d) + flyHeight(r)) * at.up * 700 - tossed(r) * at.up * 1500;
     tumble(x, y, w, r.spin, () => kart(x, y - hop(r.spin) * w * 3, w, r.color));
+    if (r.fly) carry(x, y, w);
     if (w > 14) {
       g.fillStyle = '#0b0d26'; g.textAlign = 'center'; g.font = `700 ${Math.min(20, w * .4)}px system-ui`;
       g.fillText(r.name, x, y - w * 2.6);
@@ -761,31 +799,34 @@ function draw() {
       const x = at.x + (q.side * 1.28 * (1 - t) + q.x * t) * at.w;
       const lift = (Math.sin(Math.PI * t) * 1500 + (1 - t) * 700) * at.up;
       if (lift > 1) { g.fillStyle = '#0004'; g.beginPath(); g.ellipse(x, at.y, at.w * .09, at.w * .02, 0, 0, 7); g.fill(); }
-      present(x, at.y - lift, at.w * .11, t < 1 ? t * 9 : 0, q.side > 0 ? '#e3263a' : '#1f9d4c');
+      present(x, at.y - lift, at.w * .085, t < 1 ? t * 9 : 0, q.side > 0 ? '#e3263a' : '#1f9d4c');
     });
   }
-  const caught = [me, ...rivals].find(o => o.held && HELD - o.held < THROW);
-  add(ahead(yetiAt * SEG), at => {
-    const x = at.x + 1.5 * at.w, y = at.y, size = at.w * .42;
-    const target = spot(ahead(grabAt * SEG)) || at;
-    const rest = {x: x - size * 1.25, y: y - size * .9};
+  yetis.forEach(({at: stands_at, grab, side}, i) => add(ahead(stands_at * SEG), at => {
+    const caught = [me, ...rivals].find(o => o.held && o.yetiNo === i && HELD - o.held < THROW);
+    const x = at.x + side * 1.5 * at.w, y = at.y, size = at.w * .42;
+    const target = spot(ahead(grab * SEG)) || at;
+    const rest = {x: x - side * size * 1.25, y: y - size * .9};
     let hand = rest, t = 0, e = caught ? HELD - caught.held : 0;
     if (caught) {                                 // pull the kart up to the mouth
       t = clamp(e / .8, 0, 1);
       const from = {x: target.x + caught.grabX * target.w, y: target.y};
-      hand = {x: from.x + (x - size * .3 - from.x) * t, y: from.y + (y - size * 1.75 - from.y) * t};
+      hand = {x: from.x + (x - side * size * .3 - from.x) * t, y: from.y + (y - size * 1.75 - from.y) * t};
     } else {                                      // swipes on its own, and lunges as you arrive
-      const gap = grabAt - (me.d % LAP) / SEG;
+      const gap = grab - (me.d % LAP) / SEG;
       const k = gap > 0 && gap < 45 ? 1 - gap / 45 : armOut() ? Math.sin(Math.PI * (clock % (SWIPE + REST)) / SWIPE) : 0;
-      hand = {x: rest.x + (target.x + .15 * target.w - rest.x) * k, y: rest.y + (target.y - size * .2 - rest.y) * k};
+      hand = {x: rest.x + (target.x + .15 * side * target.w - rest.x) * k, y: rest.y + (target.y - size * .2 - rest.y) * k};
     }
-    yetiBody(x, y, size, hand, caught && e > .7, caught && e > 1.1);
+    g.save();                                     // the left-hand yeti is a mirror image
+    if (side < 0) { g.translate(2 * x, 0); g.scale(-1, 1); }
+    yetiBody(x, y, size, {x: side < 0 ? 2 * x - hand.x : hand.x, y: hand.y}, caught && e > .7, caught && e > 1.1);
+    g.restore();
     if (caught) {
       const w = Math.min(target.w * .2, size * .6) * (1 - .45 * t);
       kart(hand.x, hand.y, w, caught === me ? '#39d353' : caught.color, Math.sin(e * 14) * 2, false, caught === me ? 'santa' : 'elf');
-      if (e > 1.1) bubble('YUCK!', x - size * 2.1, Math.max(75, y - size * 2.3), Math.max(20, Math.min(34, size * .45)));
+      if (e > 1.1) bubble('YUCK!', x - side * size * 2.1, Math.max(75, y - size * 2.3), Math.max(20, Math.min(34, size * .45)));
     }
-  });
+  }));
   saucers.forEach((place_, i) => add(ahead(place_ * SEG), at => {
     const caught = [me, ...rivals].find(o => o.ufo && o.which === i);
     const bx = at.x + (caught ? caught.x : beamX(i)) * at.w, top = at.y - at.up * 2300, r = at.w * .34;
@@ -819,6 +860,12 @@ function draw() {
       bubble(TAUNTS[(Math.floor(k / 2) + Math.floor(me.d / LAP)) % TAUNTS.length], clamp(x - side * at.w * .2, 130, W - 130),
         Math.max(70, at.y - step * 3.4), clamp(at.w * .05, 11, 20));
   }); });
+  add(ahead(cometAt * SEG), at => {
+    if ([me, ...rivals].some(o => o.fly)) return;      // he is busy carrying someone
+    const x = at.x + cometX() * at.w, y = at.y - at.up * (600 + 250 * Math.sin(clock * 5));
+    g.fillStyle = 'rgba(255,215,60,.45)'; g.beginPath(); g.ellipse(x, at.y, at.w * .3, at.w * .07, 0, 0, 7); g.fill();
+    reindeer(x, y, at.w * .2, .5 + Math.sin(clock * 3) * .15);
+  });
   for (const m of meteors) add(ahead(m.at * SEG), at => {
     const now = phase(m), x = at.x + m.x * at.w, r = at.w * .15;
     if (now < FALL) {                            // red target grows while it falls
@@ -855,10 +902,11 @@ function draw() {
 
   const pw = W * kartSize() * (1 - .15 * tip);
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
-  const my = H - H * .05 - air * H * .17;
+  const my = H - H * .05 - (airAt(me.d) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
   if (!me.ufo && (!me.held || HELD - me.held >= THROW))
     tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - (hop(me.spin) + tossed(me)) * H * .25, pw, '#39d353',
        state === 'race' ? readInput().steer : 0, me.boost > 0, 'santa'));
+  if (me.fly) carry(W/2, my, pw);
   hud();
 }
 
@@ -886,8 +934,11 @@ function hud() {
   else if (state === 'race' && world && track[(slice - 60 + N) % N].world !== world) text(WORLDS[world].name, W/2, H * .2, 30);
   const ufoGap = Math.min(...saucers.map(a => (a - (me.d % LAP) / SEG + N) % N));
   if (state === 'race' && !me.ufo && ufoGap > 4 && ufoGap < 90) text('UFO! DODGE THE BEAM', W/2, H * .62, 24);
-  const yetiGap = yetiAt - (me.d % LAP) / SEG;
-  if (state === 'race' && !me.held && yetiGap > 28 && yetiGap < 100) text('YETI! KEEP LEFT', W/2, H * .52, 26);
+  const here2 = (me.d % LAP) / SEG;
+  for (const y of yetis)
+    if (state === 'race' && !me.held && y.grab - here2 > 0 && y.grab - here2 < 70) text(y.side > 0 ? 'YETI! KEEP LEFT' : 'YETI! KEEP RIGHT', W/2, H * .52, 26);
+  if (state === 'race' && !me.fly && cometAt - here2 > 0 && cometAt - here2 < 90) text('CATCH COMET FOR A RIDE!', W/2, H * .62, 22);
+  if (state === 'race' && me.fly) text('UP, UP AND AWAY!', W/2, H * .2, 30);
   if (state === 'ready') text('Tap Race to start', W/2, H * .3, 30);
   if (state === 'count') text(String(Math.ceil(countdown)), W/2, H * .35, 72);
   if (state === 'race' && clock < 1) text('GO!', W/2, H * .35, 60);
