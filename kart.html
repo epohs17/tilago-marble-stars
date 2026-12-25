@@ -13,6 +13,10 @@
   #status{width:100%;text-align:center;font-size:14px;opacity:.85}
   :fullscreen #status{display:none}
   :fullscreen body{background:#0b0d26}
+  #mp{width:100%;display:flex;gap:8px;justify-content:center;align-items:center}
+  #mp[hidden],#mp [hidden]{display:none}
+  #code{font:600 18px system-ui;width:5em;text-align:center;border:0;border-radius:10px;padding:8px;touch-action:auto}
+  button:disabled{opacity:.45}
   canvas{flex:1;min-height:0;width:100%;display:block}
 </style>
 </head>
@@ -23,15 +27,23 @@
     <option value="1">1 lap</option><option value="2">2 laps</option><option value="3">3 laps</option>
   </select>
   <button id="start">Race</button>
+  <button id="multi">Multiplayer</button>
   <button id="zero" class="alt">Zero</button>
   <button id="flipx" class="alt">Flip ↔</button>
   <button id="flipy" class="alt">Flip ↕</button>
   <button id="tv" class="alt">TV mode</button>
   <button id="mute" class="alt">Sound: on</button>
   <a class="btn alt" href="index.html">Space Explorer</a>
-  <div id="status">Lean left and right to steer. No board? Drag on the screen.</div>
+  <div id="mp" hidden>
+    <button id="host">Host a game</button>
+    <input id="code" inputmode="numeric" maxlength="4" placeholder="Code" aria-label="Game code">
+    <button id="join">Join</button>
+    <button id="leave" class="alt" hidden>Leave</button>
+  </div>
+  <div id="status">Lean left and right to steer. No board? Turn your phone sideways, tilt it to steer and tap to boost.</div>
 </div>
 <canvas id="c"></canvas>
+<script src="peerjs.min.js"></script>
 <script>
 const SERVICE = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
 const MOTION  = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
@@ -209,9 +221,11 @@ const heavyAt = d => track[Math.floor(d / SEG) % N].zone === 'gas';
 const flyingAt = d => jumps.some(j => (d % LAP) / SEG >= j.at && (d % LAP) / SEG < j.at + j.air);
 
 // ---------- racers ----------
+const COLORS = ['#39d353', '#2e9bff', '#ffa62b', '#c77dff'], NAMES = ['Green', 'Blue', 'Orange', 'Purple'];
+let net = null;                                  // {peer, host, code, id, links, players: {id: kart}}
 let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0, heckle = 0;
 function lineUp() {
-  me = {d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, branch: 0, pop: 0, shake: 0};
+  me = {finish: 0, color: COLORS[net?.id ?? 0], d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, branch: 0, pop: 0, shake: 0};
   rivals = [
     {name:'Zorp',  color:'#2e9bff', d: 500,  x:-.55, lane:-.55, skill:.95, v:0},
     {name:'Beeper',color:'#ffa62b', d: 900,  x: .55, lane: .55, skill:.99, v:0},
@@ -221,6 +235,12 @@ function lineUp() {
   heckle = Math.floor(Math.random() * TAUNTS.length);   // each race starts somewhere new in the list
   rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; r.fly = 0; r.branch = 0; });
   gifts.forEach(q => q.hit = -1);
+  if (net && net.id !== null) {                    // side by side on the start line
+    const lane = id => [-.45, .45, -.15, .15][id];
+    me.x = lane(net.id);
+    rivals = Object.values(net.players).map(r => Object.assign(r, {d: 0, x: lane(r.id), v: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, pop: 0, branch: 0, finish: 0, age: 0}));
+    place = 1;
+  }
 }
 lineUp();
 
@@ -348,9 +368,133 @@ function readInput() {
     const a = angles(raw), deg = Math.PI / 180;       // 12° of lean = full steering
     return {steer: -clamp((a.x - zero.x) / (12 * deg)) * flip.x, gas: clamp((a.y - zero.y) / (14 * deg)) * flip.y};
   }
+  if (tilt !== null) {                               // no board: turn the phone like a steering wheel
+    return {steer: clamp((tilt - tiltZero) / (20 * Math.PI / 180)) * flip.x, gas: performance.now() - tapped < 200 ? 1 : 0};
+  }
   if (drag) return {steer: clamp((drag.x - W/2) / (W * .25)), gas: 0};
   return {steer: 0, gas: 0};
 }
+// ---------- phone tilt ----------
+let tilt = null, tiltZero = 0, tapped = -1e9;
+const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function onTilt(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x === null || a.y === null || !navigator.maxTouchPoints) return;
+  const turn = screen.orientation?.angle ?? window.orientation ?? 0;
+  // which way is "up" along the screen's left-right and top-bottom edges
+  const [sx, sy] = turn === 90 ? [-a.y, a.x] : turn === 270 || turn === -90 ? [a.y, -a.x] : turn === 180 ? [-a.x, -a.y] : [a.x, a.y];
+  const sign = APPLE ? -1 : 1;                       // iPhones report gravity the other way round
+  const now = Math.atan2(-sx * sign, Math.hypot(sy, a.z));
+  tilt = tilt === null ? now : tilt + (now - tilt) * .35;
+}
+async function askTilt() {                           // iPhones only allow this straight after a tap
+  try { if (window.DeviceMotionEvent?.requestPermission) await DeviceMotionEvent.requestPermission(); } catch {}
+}
+window.addEventListener('devicemotion', onTilt);
+
+// ---------- multiplayer: every player on their own phone ----------
+// The host's phone passes everyone's positions along. Each phone runs its own kart.
+const PREFIX = 'comet-karts-e48a-';
+const say2 = text => $('status').textContent = text;
+function netUI() {
+  const on = !!net;
+  $('host').hidden = $('join').hidden = $('code').hidden = on; $('leave').hidden = !on;
+  $('start').disabled = on && !net.host; $('laps').disabled = on && !net.host;
+  if (on && net.id !== null) {
+    const who = [net.id, ...Object.keys(net.players).map(Number)].sort().map(i => NAMES[i] + (i === net.id ? ' (you)' : ''));
+    say2(`Game code ${net.code} · ${who.join(', ')}. ${net.host ? 'Tap Race when everyone is in.' : 'Waiting for the host to start.'}`);
+  }
+}
+function leave(why) {
+  if (!net) return;
+  const old = net; net = null;
+  old.peer.destroy();
+  netUI(); lineUp(); state = 'ready';
+  say2(why || 'Left the game.');
+}
+function addPlayer(id) {
+  net.players[id] = {remote: true, id, name: NAMES[id], color: COLORS[id], lane: 0, d: 0, x: 0, v: 0, age: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, pop: 0, branch: 0, finish: 0, boost: 0};
+}
+function dropPlayer(id) {
+  delete net.players[id];
+  rivals = rivals.filter(r => r.id !== id);
+  netUI();
+}
+function receive(m) {
+  if (m.t === 'state' && net.players[m.id]) Object.assign(net.players[m.id], m.s, {age: 0});
+}
+function host() {
+  askTilt();
+  const code = String(1000 + Math.floor(Math.random() * 9000));
+  const peer = new Peer(PREFIX + code, window.PEER_OPTS);
+  net = {peer, host: true, code, id: null, links: {}, players: {}};
+  netUI(); say2('Setting up the game…');
+  peer.on('open', () => { if (net?.peer !== peer) return; net.id = 0; lineUp(); state = 'ready'; netUI(); wake(); });
+  peer.on('connection', link => {
+    link.on('open', () => {
+      if (net?.peer !== peer) return;
+      const id = [1, 2, 3].find(i => !net.links[i]);
+      const racing = state === 'count' || state === 'race';
+      if (!id || racing) { link.send({t: 'no', why: racing ? 'That race has already started. Join when it ends.' : 'That game is full.'}); setTimeout(() => link.close(), 500); return; }
+      net.links[id] = link; addPlayer(id);
+      link.send({t: 'welcome', id});
+      roster(); lineUp(); state = 'ready'; netUI();
+      link.on('data', m => {
+        if (m.t !== 'state') return;
+        receive({t: 'state', id, s: m.s});
+        for (const [other, l] of Object.entries(net.links)) if (+other !== id) l.send({t: 'state', id, s: m.s});
+      });
+      link.on('close', () => { if (net?.peer !== peer || net.links[id] !== link) return; delete net.links[id]; dropPlayer(id); roster(); });
+    });
+  });
+  peer.on('error', err => { if (net?.peer === peer && net.id === null) leave('Could not set up a game: ' + err.type + '. Try again.'); });
+}
+function roster() {
+  const ids = [0, ...Object.keys(net.links).map(Number)];
+  for (const l of Object.values(net.links)) l.send({t: 'roster', ids});
+}
+function join() {
+  const code = $('code').value.trim();
+  if (!/^\d{4}$/.test(code)) { say2('Type the 4-digit code from the host’s screen.'); return; }
+  askTilt();
+  const peer = new Peer(window.PEER_OPTS);
+  net = {peer, host: false, code, id: null, links: {}, players: {}};
+  netUI(); say2('Joining…');
+  const timer = setTimeout(() => { if (net?.peer === peer && net.id === null) leave('No answer. Check the code, and that both phones are online.'); }, 12000);
+  peer.on('open', () => {
+    const link = peer.connect(PREFIX + code, {reliable: true});
+    net.links[0] = link;
+    link.on('data', m => {
+      if (net?.peer !== peer) return;
+      if (m.t === 'welcome') { clearTimeout(timer); net.id = m.id; netUI(); wake(); }
+      else if (m.t === 'no') leave(m.why);
+      else if (m.t === 'roster') {
+        for (const id of m.ids) if (id !== net.id && !net.players[id]) addPlayer(id);
+        for (const id of Object.keys(net.players).map(Number)) if (!m.ids.includes(id)) dropPlayer(id);
+        if (state !== 'race' && state !== 'count') { lineUp(); state = 'ready'; }
+        netUI();
+      } else if (m.t === 'start') { LAPS = m.laps; $('laps').value = LAPS; begin(); heckle = m.heckle; }
+      else receive(m);
+    });
+    link.on('close', () => { if (net?.peer === peer) leave('The host left the game.'); });
+  });
+  peer.on('error', err => { if (net?.peer === peer && net.id === null) leave(err.type === 'peer-unavailable' ? 'No game with that code.' : 'Could not join: ' + err.type); });
+}
+let sent = 0;
+function netTick(dt) {
+  if (!net || net.id === null) return;
+  for (const r of Object.values(net.players)) {          // carry others forward between updates
+    r.age += dt;
+    if (r.age < .5 && state === 'race' && !r.held && !r.ufo && !r.fly && !r.finish) r.d += r.v * dt;
+    for (const k of ['spin', 'held', 'ufo', 'fly', 'pop']) r[k] = Math.max(0, r[k] - dt);
+  }
+  sent += dt;
+  if (sent < .05) return;
+  sent = 0;
+  const m = {t: 'state', id: net.id, s: me};
+  for (const l of Object.values(net.links)) if (l.open) l.send(m);
+}
+const wake = () => navigator.wakeLock?.request('screen').catch(() => {});
 
 // ---------- game rules ----------
 // Where a racer is across the screen's road, counting the split.
@@ -364,7 +508,7 @@ function takeFork() {                             // lean left or right of the m
   const inside = !!track[Math.floor(me.d / SEG) % N].fork;
   if (inside && !me.branch) { me.branch = me.x >= 0 ? 1 : -1; me.x = clamp((me.x - me.branch * .5) / .5, -.7, .7); sfx.jump(); }
   else if (!inside && me.branch) { me.x = me.branch * .5 + me.x * .5; me.branch = 0; }
-  for (const r of rivals) r.branch = track[Math.floor(r.d / SEG) % N].fork ? (r.lane < 0 ? -1 : 1) : 0;
+  for (const r of rivals) if (!r.remote) r.branch = track[Math.floor(r.d / SEG) % N].fork ? (r.lane < 0 ? -1 : 1) : 0;
 }
 
 // Venus: streams of fire and magma burst in from the sides.
@@ -455,6 +599,14 @@ function yeti(r, dt) {
     sfx.grab();
   });
 }
+// Karts that touch shove each other apart.
+function bump(r, dt) {
+    if (!me.held && !r.held && !me.ufo && !r.ufo && !me.fly && !r.fly && !flyingAt(me.d) && !me.pop && Math.abs(r.d - me.d) < 260 && r.branch === me.branch && Math.abs(lateral(r) - lateral(me)) < .24) {
+      const push = lateral(me) >= lateral(r) ? 1 : -1;
+      me.x += push * dt * 2.5;
+      if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; sfx.bump(); }
+    }
+}
 function update(dt) {
   if (state === 'count') {
     const before = Math.ceil(countdown);
@@ -483,7 +635,7 @@ function update(dt) {
     const gap = m.at - (me.d % LAP) / SEG, now = phase(m);
     if (now >= FALL && now - dt < FALL && gap > -5 && gap < 60) sfx.boom();
   }
-  for (const r of rivals) {
+  for (const r of rivals) if (!r.remote) {
     r.spin = Math.max(0, r.spin - dt); r.safe = Math.max(0, r.safe - dt);
     if (!r.spin) r.skid = false;
     if (!r.safe && !r.fly && struck(r.d, r.x)) { r.spin = 1.3; r.safe = 2.5; r.v *= .6; }
@@ -561,6 +713,7 @@ function update(dt) {
   if (lap > me.lap) { me.lap = lap; if (lap <= LAPS) sfx.lap(); }
 
   for (const r of rivals) {
+    if (r.remote) { bump(r, dt); continue; }          // other players run on their own phones
     // Gentle catch-up: rivals ease off when far ahead and push when far behind.
     const gap = r.d - me.d, help = gap > 6000 ? .95 : gap < -6000 ? 1.07 : 1;
     r.v += clamp(VMAX * r.skill * help * (heavyAt(r.d) ? .72 : 1) - r.v, -6000 * dt, 4500 * dt);
@@ -570,14 +723,11 @@ function update(dt) {
     yeti(r, dt);
     saucer(r, dt);
     comet(r, dt);
-    if (!me.held && !r.held && !me.ufo && !r.ufo && !me.fly && !r.fly && !flyingAt(me.d) && !me.pop && Math.abs(r.d - me.d) < 260 && r.branch === me.branch && Math.abs(lateral(r) - lateral(me)) < .24) {
-      const push = lateral(me) >= lateral(r) ? 1 : -1;
-      me.x += push * dt * 2.5;
-      if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; sfx.bump(); }
-    }
+    bump(r, dt);
   }
-  place = 1 + rivals.filter(r => r.d > me.d).length;
+  place = 1 + rivals.filter(r => r.finish || r.d > me.d).length;
   if (me.d >= LAP * LAPS) {
+    me.finish = clock;
     state = 'done'; (place === 1 ? sfx.win : sfx.finish)();
     const best = load('kartBest_' + LAPS, 0);
     if (!best || clock < best) save('kartBest_' + LAPS, clock);
@@ -996,8 +1146,8 @@ function draw() {
   const add = (rel, paint) => { const at = spot(rel); if (at) things.push({rel, paint: () => paint(at)}); };
 
   for (const r of rivals) if (!r.ufo && (!r.held || HELD - r.held >= THROW)) add(ahead(r.d), at => {
-    const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + lateral(r) * at.w, y = at.y - (airAt(r.d) + flyHeight(r)) * at.up * 700 - tossed(r) * at.up * 1500;
-    tumble(x, y, w, r.spin, () => kart(x, y - (r.skid ? 0 : hop(r.spin)) * w * 3, w, r.color, 0, false, 'elf', heavyAt(r.d)), r.skid);
+    const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + lateral(r) * at.w, y = at.y - (airAt(r.d) + popHeight(r) + flyHeight(r)) * at.up * 700 - tossed(r) * at.up * 1500;
+    tumble(x, y, w, r.spin, () => kart(x, y - (r.skid ? 0 : hop(r.spin)) * w * 3, w, r.color, 0, r.boost > 0, r.remote ? 'santa' : 'elf', heavyAt(r.d)), r.skid);
     if (r.fly) carry(x, y, w);
     if (w > 14) {
       g.fillStyle = '#0b0d26'; g.textAlign = 'center'; g.font = `700 ${Math.min(20, w * .4)}px system-ui`;
@@ -1040,7 +1190,7 @@ function draw() {
     g.restore();
     if (caught) {
       const w = Math.min(target.w * .2, size * .6) * (1 - .45 * t);
-      kart(hand.x, hand.y, w, caught === me ? '#39d353' : caught.color, Math.sin(e * 14) * 2, false, caught === me ? 'santa' : 'elf');
+      kart(hand.x, hand.y, w, caught.color, Math.sin(e * 14) * 2, false, caught === me || caught.remote ? 'santa' : 'elf');
       if (e > 1.1) bubble('YUCK!', x - side * size * 2.1, Math.max(75, y - size * 2.3), Math.max(20, Math.min(34, size * .45)));
     }
   }));
@@ -1055,7 +1205,7 @@ function draw() {
       const w = Math.min(at.w * .17, H * .1) * (1 - .5 * up);
       const ky = at.y + (top - at.y) * up * .85;    // spin around the kart itself
       g.save(); g.translate(bx, ky - w * .8); g.rotate(e * 6); g.translate(-bx, -(ky - w * .8));
-      kart(bx, ky, w, caught === me ? '#39d353' : caught.color, 0, false, caught === me ? 'santa' : 'elf');
+      kart(bx, ky, w, caught.color, 0, false, caught === me || caught.remote ? 'santa' : 'elf');
       g.restore();
     }
     g.fillStyle = '#7ee8ff'; g.beginPath(); g.ellipse(bx, top - r * .25, r * .45, r * .4, 0, Math.PI, 0); g.fill();
@@ -1133,7 +1283,7 @@ function draw() {
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
   const my = H - H * .05 - ((airAt(me.d) + popHeight(me)) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
   if (!me.ufo && (!me.held || HELD - me.held >= THROW))
-    tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - ((me.skid ? 0 : hop(me.spin)) + tossed(me)) * H * .25, pw, '#39d353',
+    tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - ((me.skid ? 0 : hop(me.spin)) + tossed(me)) * H * .25, pw, me.color,
        state === 'race' ? readInput().steer : 0, me.boost > 0, 'santa', heavyAt(me.d)), me.skid);
   if (me.fly) carry(W/2, my, pw);
   g.restore();
@@ -1154,7 +1304,7 @@ function hud() {
   // progress around the lap
   const bx = W * .25, bw = W * .5, by = 40 * u;
   g.fillStyle = '#fff5'; g.fillRect(bx, by, bw, 4 * u);
-  for (const r of [...rivals, {d: me.d, color: '#39d353'}]) {
+  for (const r of [...rivals, me]) {
     g.fillStyle = r.color; g.beginPath(); g.arc(bx + bw * ((r.d % LAP) / LAP), by + 2 * u, 5 * u, 0, 7); g.fill();
   }
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone;
@@ -1172,7 +1322,7 @@ function hud() {
     if (state === 'race' && !me.held && y.grab - here2 > 0 && y.grab - here2 < 70) text(y.side > 0 ? 'YETI! KEEP LEFT' : 'YETI! KEEP RIGHT', W/2, H * .52, 26);
   if (state === 'race' && !me.fly && cometAt - here2 > 0 && cometAt - here2 < 90) text('CATCH COMET FOR A RIDE!', W/2, H * .62, 22);
   if (state === 'race' && me.fly) text('UP, UP AND AWAY!', W/2, H * .2, 30);
-  if (state === 'ready') text('Tap Race to start', W/2, H * .3, 30);
+  if (state === 'ready') text(!net ? 'Tap Race to start' : net.id === null ? 'Connecting…' : `Game ${net.code} · ${1 + rivals.length} player${rivals.length ? 's' : ''}`, W/2, H * .3, 30);
   if (state === 'count') text(String(Math.ceil(countdown)), W/2, H * .35, 72);
   if (state === 'race' && clock < 1) text('GO!', W/2, H * .35, 60);
   if (state === 'race' && me.boost) text('BOOST!', W/2, H * .3, 34);
@@ -1184,6 +1334,13 @@ function hud() {
     }
   }
   if (state === 'done') {
+    if (net) {                                          // final places come from everyone's finish times
+      const mine = 1 + rivals.filter(r => r.finish && r.finish < me.finish).length;
+      text(mine === 1 ? 'You win!' : `You finished ${['1st','2nd','3rd','4th'][mine - 1]}`, W/2, H * .3, 40);
+      [me, ...rivals].sort((p, q) => (p.finish || 1e9) - (q.finish || 1e9)).forEach((r, i) =>
+        text(`${NAMES[r === me ? net.id : r.id]}  ${r.finish ? r.finish.toFixed(1) : 'still racing…'}`, W/2, H * .3 + (34 + i * 26) * u, 20));
+      return;
+    }
     text(place === 1 ? 'You win!' : `You finished ${nth}`, W/2, H * .3, 40);
     text(`Time ${clock.toFixed(1)}  ·  Best ${load('kartBest_' + LAPS, clock).toFixed(1)}`, W/2, H * .3 + 36 * u, 22);
   }
@@ -1191,7 +1348,7 @@ function hud() {
 
 function frame(t) {
   const dt = clamp((t - last) / 1000 || 0, 0, .05); last = t;
-  update(dt); engineSound(); draw();
+  update(dt); netTick(dt); engineSound(); draw();
   requestAnimationFrame(frame);
 }
 
@@ -1202,11 +1359,29 @@ function resize() {
   g.setTransform(d, 0, 0, d, 0, 0);
 }
 $('connect').onclick = connect;
-$('start').onclick = () => {
-  startAudio();
+function begin() {
+  if (!audio) startAudio();
+  if (tilt !== null) tiltZero = clamp(tilt, -.25, .25);   // however you're holding it now is straight ahead
+  $('mp').hidden = true;                                  // more room for the race
   lineUp(); state = 'count'; countdown = 3; beep(440);
+}
+async function landscape() {                               // stops the screen rotating as you steer
+  if (raw || !navigator.maxTouchPoints) return;
+  try { await document.documentElement.requestFullscreen(); await screen.orientation.lock('landscape'); } catch {}
+}
+$('start').onclick = () => {
+  if (net && (!net.host || net.id === null)) return;
+  startAudio(); askTilt(); landscape();
+  if (net) { heckle = Math.floor(Math.random() * TAUNTS.length); }
+  const pick = heckle;
+  begin();
+  if (net) { heckle = pick; for (const l of Object.values(net.links)) l.send({t: 'start', laps: LAPS, heckle}); }
 };
-$('zero').onclick = () => { if (raw) { zero = angles(raw); $('status').textContent = 'Zeroed.'; } };
+$('multi').onclick = () => { $('mp').hidden = !$('mp').hidden; };
+$('host').onclick = () => { startAudio(); host(); };
+$('join').onclick = () => { startAudio(); join(); landscape(); };
+$('leave').onclick = () => leave();
+$('zero').onclick = () => { if (raw) zero = angles(raw); if (tilt !== null) tiltZero = tilt; say2('Zeroed.'); };
 $('mute').textContent = muted ? 'Sound: off' : 'Sound: on';
 $('mute').onclick = () => {
   muted = !muted; save('muted', muted); startAudio();
@@ -1229,7 +1404,10 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && device?.gatt?.connected) navigator.wakeLock?.request('screen').catch(() => {});
 });
 const point = e => { const b = canvas.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top}; };
-canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); drag = point(e); };
+canvas.onpointerdown = e => {
+  canvas.setPointerCapture(e.pointerId); tapped = performance.now(); drag = point(e);
+  if (tilt !== null && state === 'race' && !raw) landscape();
+};
 canvas.onpointermove = e => { if (drag) drag = point(e); };
 canvas.onpointerup = canvas.onpointercancel = () => drag = null;
 new ResizeObserver(resize).observe(canvas);
