@@ -150,7 +150,8 @@ function rollAt(pos) {
 const orcusAt = stretch(200, 0);
 const plutoAt = stretch(200, 0);
 const FORK = 460, forkAt = stretch(FORK, 0);     // the road splits and joins again
-const quaoarAt = stretch(200, 0);
+const quaoarAt = stretch(60, 0); ramp(12, 260, 60, 1.2); stretch(128, 0);   // jump through its ring
+const hoopAt = quaoarAt + 100;
 const mkAt = stretch(560, 0), mkEnd = track.length;
 const gonggongAt = stretch(200, 0);
 const erisAt = stretch(200, 0);
@@ -176,10 +177,17 @@ for (let i = forkAt; i < forkAt + FORK; i++) { track[i].fork = true; track[i].zo
 for (let i = sunAt; i < track.length; i++) track[i].zone = 'sun';
 const N = track.length, LAP = N * SEG;
 // Speed strips: [first slice, position across the road]
-[[60,0],[230,.45],[venusAt+330,-.45],[shipStart+130,.4],[shipStart+260,-.4],[N-190,0],...corks.map((c, k) => [c.at + 55, k % 2 ? .35 : -.35])]
+[[60,0],[230,.45],[venusAt+330,-.45],[shipStart+130,.4],[shipStart+260,-.4],[N-190,0],...corks.map((c, k) => [c.at + 55, k % 2 ? .35 : -.35]), [orcusAt + 60, -.4], [orcusAt + 130, .4]]
   .forEach(([at, x]) => { for (let i = 0; i < 9; i++) track[(at + i) % N].pad = x; });
 // Icy comet chunks in the Oort cloud: steer between them.
 const chunks = [-.45, .4, 0, -.55, .5, -.1, .3, -.35, .55, .05].map((x, k) => ({at: oortAt + 60 + k * 36, x, hit: -1}));
+// Special tricks far from the Sun.
+const surfAt = oortAt + 90, SURF = 2.6;          // grab a comet's tail and ride it
+const surfX = () => Math.sin(clock * 1.3) * .5;
+const waves = [50, 105, 160].map((at, i) => ({at: gonggongAt + at, i, hit: -1}));   // Gonggong, the water god's world
+const waveX = i => Math.sin(clock * 1.7 + i * 2.1) * .7;
+const hoopX = () => sky % 2 ? .4 : -.4;          // Quaoar's ring, hanging in mid-air
+const inStretch = (d, from, length) => { const at = (d % LAP) / SEG; return at >= from && at < from + length; };
 // Santa flies over twice a lap and scatters candy along the road. Grab it for a boost.
 const santas = [cometAt + 40, plutoAt + 40];
 const candies = santas.flatMap(from => [-.45, .1, .5, -.1, -.55, .3].map((x, i) => ({at: from + i * 18, x, got: -1})));
@@ -299,7 +307,7 @@ const COLORS = ['#39d353', '#2e9bff', '#ffa62b', '#c77dff'], NAMES = ['Green', '
 let net = null;                                  // {peer, host, code, id, links, players: {id: kart}}
 let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0, heckle = 0, sky = 0;      // sky picks each race's star
 function lineUp() {
-  me = {finish: 0, color: PAINT[myColor], cname: myColor, d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, branch: 0, pop: 0, shake: 0, star: 0, slide: 0, vx: 0, popIce: false, blur: 0, wobble: 0, puff: 0, clouds: [], shout: 0};
+  me = {finish: 0, color: PAINT[myColor], cname: myColor, d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, branch: 0, pop: 0, shake: 0, star: 0, slide: 0, vx: 0, popIce: false, blur: 0, wobble: 0, puff: 0, clouds: [], shout: 0, surf: 0, cheer: 0, splash: 0};
   rivals = [
     {name:'Zorp',  color:'#2e9bff', d: 500,  x:-.55, lane:-.55, skill:.95, v:0},
     {name:'Beeper',color:'#ffa62b', d: 900,  x: .55, lane: .55, skill:.99, v:0},
@@ -309,11 +317,12 @@ function lineUp() {
   clock = 0; place = 4;
   heckle = Math.floor(Math.random() * TAUNTS.length);   // each race starts somewhere new in the list
   sky = Math.floor(Math.random() * 100000);
-  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; r.fly = 0; r.branch = 0; });
+  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; r.fly = 0; r.branch = 0; r.surf = 0; });
   gifts.forEach(q => q.hit = -1);
   candies.forEach(q => q.got = -1);
   kids.forEach(q => q.hit = q.thrown = -1);
   chunks.forEach(q => q.hit = -1);
+  waves.forEach(q => q.hit = -1);
   if (net && net.id !== null) {                    // side by side on the start line
     const lane = id => [-.45, .45, -.15, .15][id];
     me.x = lane(net.id);
@@ -610,7 +619,7 @@ function netTick(dt) {
   if (!net || net.id === null) return;
   for (const r of Object.values(net.players)) {          // carry others forward between updates
     r.age += dt;
-    if (r.age < .5 && state === 'race' && !r.held && !r.ufo && !r.fly && !r.finish) r.d += r.v * dt;
+    if (r.age < .5 && state === 'race' && !r.held && !r.ufo && !r.fly && !r.finish) r.d += r.v * warp(r) * dt;
     for (const k of ['spin', 'held', 'ufo', 'fly', 'pop']) r[k] = Math.max(0, r[k] - dt);
   }
   sent += dt;
@@ -628,7 +637,7 @@ const gassed = (r, was, d, across) => r.clouds?.some(c => {
   return clock < c.till && ahead < d - was && Math.abs(across - c.x) < .4;
 });
 function mischief(dt, before, now, thisLap) {
-  for (const k of ['blur', 'wobble', 'shout']) me[k] = Math.max(0, me[k] - dt);
+  for (const k of ['blur', 'wobble', 'shout', 'cheer', 'splash']) me[k] = Math.max(0, me[k] - dt);
   // fart boost: leave green clouds behind
   me.clouds = me.clouds.filter(c => clock < c.till);
   if (me.puff > 0) {
@@ -642,8 +651,23 @@ function mischief(dt, before, now, thisLap) {
     if (!r.wob && gassed(me, r.d - r.v * dt, r.d, lateral(r))) { r.wob = 1.5; r.v *= .7; }
     if (r.wob) r.x += Math.sin(clock * 14) * .18;
   }
+  if (me.surf) {                                  // riding the comet: nothing can touch you
+    me.surf = Math.max(0, me.surf - dt);
+    if (now >= sunAt - 20) me.surf = 0;
+    if (!me.surf) { me.boost = Math.max(me.boost, 1); sfx.boost(); }
+    return;
+  }
   if (me.fly || me.star) return;
   const cross = at => before < at && now >= at;
+  if (now >= surfAt && now < surfAt + 8 && Math.abs(me.x - surfX()) < .34) { me.surf = SURF; sfx.boost(); sfx.heavy(); }
+  if (cross(hoopAt) && Math.abs(me.x - hoopX()) < .3) { me.boost = Math.max(me.boost, 2.5); me.cheer = 1.5; sfx.boost(); sfx.bells(); }
+  for (const q of waves)
+    if (q.hit !== thisLap && cross(q.at) && Math.abs(me.x - waveX(q.i)) < .36) {
+      q.hit = thisLap; me.v *= .65; me.boost = 0; me.splash = 1; me.slide = 1.5;
+      me.kick = (Math.cos(clock * 1.7 + q.i * 2.1) > 0 ? 1 : -1) * 2.4; sfx.splat();   // washed the way it is rolling
+    }
+  for (const r of rivals) if (!r.remote)
+    for (const q of waves) { const at = (r.d % LAP) / SEG; if (at >= q.at && at - r.v * dt / SEG < q.at && Math.abs(r.x - waveX(q.i)) < .36) r.v *= .65; }
   for (const q of kids) {
     const gap = q.at - now, old = q.at - before;
     if (q.hit !== thisLap && q.thrown !== thisLap && old > 80 && gap <= 80) { q.thrown = thisLap; sfx.toss(); }
@@ -697,11 +721,13 @@ const starSize = () => { const [,,, low, high] = star(); return low + (high - lo
 const gateSide = () => heckle % 2 ? 1 : -1;
 const gateX = () => gateSide() * (.65 + .08 * Math.sin(clock * 1.6));
 function shortcut(dt) {
-  const before = ((me.d - me.v * (me.star ? STAR_SPEED : 1) * dt) % LAP) / SEG, now = (me.d % LAP) / SEG;
+  const before = ((me.d - me.v * warp(me) * dt) % LAP) / SEG, now = (me.d % LAP) / SEG;
   if (!me.star && !me.fly && now >= gateAt && now < gateAt + 8 && Math.abs(me.x - gateX()) < .33) { me.star = 1; sfx.boost(); sfx.heavy(); }
   else if (me.star && now < mkAt) { me.star = 0; me.boost = Math.max(me.boost, 1); sfx.boost(); }   // out the far side, past the Sun
 }
 const STAR_SPEED = 2.5;
+// How fast time and distance go for a kart: star ride, comet surfing, or Sedna's slow motion.
+const warp = r => r.star ? STAR_SPEED : r.surf ? 2 : inStretch(r.d, sednaAt, 200) ? .6 : 1;
 const inMakemake = r => { const at = (r.d % LAP) / SEG; return at >= gateAt; };
 const otherRoute = r => (inMakemake(r) || inMakemake(me)) && !!r.star !== !!me.star;
 
@@ -721,7 +747,7 @@ const FLY = 3, CARRY = 130;                      // seconds, slices
 const cometX = () => Math.sin(clock * 1.5) * .6;
 // Height of a hop off a bonus ramp.
 const popHeight = r => r.pop ? plunge(1 - r.pop / POP, .35, 1.3, .65) : 0;
-const flyHeight = r => r.fly ? Math.min(1, (FLY - r.fly) * 2, r.fly * 2) * 2.2 : 0;
+const flyHeight = r => r.fly ? Math.min(1, (FLY - r.fly) * 2, r.fly * 2) * 2.2 : r.surf ? .7 * clamp(Math.min((SURF - r.surf) * 3, r.surf * 3), 0, 1) : 0;
 function comet(r, dt) {
   const near = r === me || Math.abs(r.d - me.d) < 60 * SEG;
   if (r.fly) {
@@ -796,7 +822,7 @@ function yeti(r, dt) {
 // Karts that touch shove each other apart.
 function bump(r, dt) {
     if (otherRoute(r) || track[Math.floor(me.d / SEG) % N].zone === 'loop') return;
-    if (!me.held && !r.held && !me.ufo && !r.ufo && !me.fly && !r.fly && !flyingAt(me.d) && !me.pop && Math.abs(r.d - me.d) < 260 && r.branch === me.branch && Math.abs(lateral(r) - lateral(me)) < .24) {
+    if (!me.held && !r.held && !me.ufo && !r.ufo && !me.fly && !r.fly && !me.surf && !r.surf && !flyingAt(me.d) && !me.pop && Math.abs(r.d - me.d) < 260 && r.branch === me.branch && Math.abs(lateral(r) - lateral(me)) < .24) {
       const push = lateral(me) >= lateral(r) ? 1 : -1;
       me.x += push * dt * 2.5;
       if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; sfx.bump(); }
@@ -871,7 +897,7 @@ function update(dt) {
     me.x = side * edge; me.kick = -side * 2.4; me.vx *= -.5;
     if (!me.scrape) { me.v *= .9; sfx.boing(); me.scrape = .35; }
   }
-  me.d += me.v * (me.star ? STAR_SPEED : 1) * dt;
+  me.d += me.v * warp(me) * dt;
   shortcut(dt);
   if (me.pop) {                                     // coming down from a bonus ramp
     me.pop = Math.max(0, me.pop - dt);
@@ -936,7 +962,7 @@ function update(dt) {
     // Gentle catch-up: rivals ease off when far ahead and push when far behind.
     const gap = r.d - me.d, help = gap > 6000 ? .95 : gap < -6000 ? 1.07 : 1;
     r.v += clamp(VMAX * r.skill * help * (heavyAt(r.d) ? .72 : 1) - r.v, -6000 * dt, 4500 * dt);
-    r.d += r.v * dt;
+    r.d += r.v * warp(r) * dt;
     r.x = r.lane + Math.sin(r.d / 9000 + r.lane * 7) * .2;
     fire(r, dt);
     yeti(r, dt);
@@ -1436,10 +1462,25 @@ function twisted(i, a, b, ta, tb) {
     g.beginPath(); g.arc(a.x, a.y - a.w * 1.2, a.w * 1.75, 0, 7); g.stroke();
   }
 }
-function comet(x, y, r, turn) {
+function iceChunk(x, y, r, turn) {
   g.fillStyle = 'rgba(160,225,255,.4)'; g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x, y - r * 4); g.lineTo(x + r, y - r); g.fill();
   face('#bfefff', Array.from({length: 8}, (_, k) => [x + Math.cos(k * .785 + turn) * r * (k % 2 ? .8 : 1.1), y - r + Math.sin(k * .785 + turn) * r * (k % 2 ? .8 : 1.1)]));
   disc('#fff', x - r * .3, y - r * 1.3, r * .3);
+}
+// The comet you ride: icy head, long glowing tail streaming back.
+function surfboard(x, y, w) {
+  const now = performance.now() / 90;
+  for (const [wide, color] of [[1.5, 'rgba(120,210,255,.3)'], [1, 'rgba(180,240,255,.5)'], [.5, 'rgba(255,255,255,.7)']])
+    face(color, [[x - w * wide * .5, y], [x + w * wide * .5, y], [x + Math.sin(now) * w * .15, y + w * (1.2 + wide)]]);
+  g.fillStyle = '#d6f6ff'; g.beginPath(); g.ellipse(x, y, w * .85, w * .3, 0, 0, 7); g.fill();
+  disc('#fff', x - w * .3, y - w * .08, w * .1);
+}
+function waveCrest(x, y, w) {
+  const bob = Math.sin(performance.now() / 120) * w * .03;
+  g.fillStyle = 'rgba(40,150,230,.85)'; g.beginPath(); g.moveTo(x - w * .42, y);
+  g.quadraticCurveTo(x - w * .1, y - w * .5 - bob, x + w * .2, y - w * .34); g.quadraticCurveTo(x + w * .06, y - w * .22, x + w * .42, y); g.fill();
+  for (const [dx, dy, r] of [[-.02, .36, .06], [.1, .37, .07], [.2, .32, .055], [.27, .25, .035], [-.3, .03, .05], [.32, .04, .05]])
+    disc('#eafaff', x + dx * w, y - dy * w - bob, w * r);
 }
 function draw() {
   g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
@@ -1448,6 +1489,8 @@ function draw() {
   if (me.shake) g.translate(Math.sin(me.shake * 90) * me.shake * 18, Math.cos(me.shake * 70) * me.shake * 26);
   const tip = tiltAt(me.d), horizon = H * (.5 - .4 * tip), zoneNow = track[Math.floor(me.d / SEG) % N].zone;
   const at = Math.floor(me.d / SEG), frac = (me.d / SEG) % 1;
+  const mirrored = !me.star && inStretch(me.d, orcusAt, 200);      // Orcus, the "anti-Pluto"
+  if (mirrored) { g.translate(W, 0); g.scale(-1, 1); }
   const roll = me.star ? 0 : rollAt(me.d / SEG);  // in a corkscrew the whole view rolls over
   if (roll) { g.translate(W/2, H * .55); g.rotate(roll); g.translate(-W/2, -H * .55); }
   // stars and a planet that drift as the road bends
@@ -1595,9 +1638,10 @@ function draw() {
 
   for (const r of rivals) if (!r.ufo && !otherRoute(r) && (!r.held || HELD - r.held >= THROW)) add(ahead(r.d), at => {
     const w = at.w * kartSize() * (1 - .15 * tip) / (1 - .5 * tip), x = at.x + lateral(r) * at.w, y = at.y - (airAt(r.d) + popHeight(r) + flyHeight(r)) * at.up * 700 - tossed(r) * at.up * 1500;
+    if (r.surf) surfboard(x, y, w);
     tumble(x, y, w, r.spin, () => kart(x, y - (r.skid ? 0 : hop(r.spin)) * w * 3, w, r.color, 0, r.boost > 0, r.remote ? 'santa' : 'elf', heavyAt(r.d)), r.skid);
     if (r.fly) carry(x, y, w);
-    if (w > 14) {
+    if (w > 14 && !mirrored) {
       g.fillStyle = '#0b0d26'; g.textAlign = 'center'; g.font = `700 ${Math.min(20, w * .4)}px system-ui`;
       g.fillText(r.name, x, y - w * 2.6);
     }
@@ -1722,8 +1766,20 @@ function draw() {
       g.globalAlpha = 1;
     });
   }
-  if (!me.star) for (const q of chunks) if (q.hit !== Math.floor((me.d + ahead(q.at * SEG)) / LAP))
-    add(ahead(q.at * SEG), at => comet(at.x + q.x * at.w, at.y, at.w * .13, clock));
+  if (!me.star) {
+    for (const q of waves) add(ahead(q.at * SEG), at => waveCrest(at.x + waveX(q.i) * at.w, at.y, at.w));
+    if (!me.surf) add(ahead(surfAt * SEG), at => {
+      const x = at.x + surfX() * at.w;
+      g.fillStyle = 'rgba(120,220,255,.45)'; g.beginPath(); g.ellipse(x, at.y, at.w * .34, at.w * .09, 0, 0, 7); g.fill();
+      surfboard(x, at.y - at.w * (.4 + .05 * Math.sin(clock * 5)), at.w * .28);
+    });
+    add(ahead(hoopAt * SEG), at => {
+      g.strokeStyle = '#d9d2ff'; g.lineWidth = Math.max(2, at.w * .05);
+      g.beginPath(); g.arc(at.x + hoopX() * at.w, at.y - at.up * 1020 - at.w * .12, at.w * .34, 0, 7); g.stroke();
+    });
+  }
+  if (!me.star && !me.surf) for (const q of chunks) if (q.hit !== Math.floor((me.d + ahead(q.at * SEG)) / LAP))
+    add(ahead(q.at * SEG), at => iceChunk(at.x + q.x * at.w, at.y, at.w * .13, clock));
   jets.forEach(j => add(ahead(j.at * SEG), at => {
     const root = at.x + j.side * 1.2 * at.w, now = performance.now() / 1000;
     disc('#5a1d0c', root, at.y - at.up * 250, at.w * .16);
@@ -1773,15 +1829,26 @@ function draw() {
   const pw = W * kartSize() * (1 - .15 * tip);
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
   const my = H - H * .05 - ((airAt(me.d) + popHeight(me)) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
+  if (me.surf) surfboard(W/2, my, pw);
   if (!me.ufo && (!me.held || HELD - me.held >= THROW))
     tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - ((me.skid ? 0 : hop(me.spin)) + tossed(me)) * H * .25, pw, me.color,
        state === 'race' ? readInput().steer : 0, me.boost > 0 || !!me.star, 'santa', heavyAt(me.d)), me.skid);
   if (me.fly) carry(W/2, my, pw);
-  if (!me.star) santaFlyby();
   g.restore();
+  if (!me.star) santaFlyby();
+  if (!me.star) sednaDark(my, pw);
   hud();
 }
 
+// Sedna is so far out that it is nearly dark: all you have are your headlights.
+function sednaDark(my, pw) {
+  const here = (me.d % LAP) / SEG, k = clamp(Math.min((here - sednaAt + 30) / 30, (sednaAt + 200 - here) / 30), 0, 1);
+  if (!k) return;
+  const beam = [[W/2 - pw * 1.1, H], [W/2 - pw * 1.1, my - pw], [W * .22, H * .46], [W * .78, H * .46], [W/2 + pw * 1.1, my - pw], [W/2 + pw * 1.1, H]];
+  g.fillStyle = `rgba(0,0,10,${.9 * k})`; g.beginPath(); g.rect(0, 0, W, H);
+  beam.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill('evenodd');
+  face(`rgba(255,238,160,${.13 * k})`, beam);
+}
 const small = document.createElement('canvas');
 function snowedOver() {
   const k = Math.min(1, me.blur);
@@ -1812,7 +1879,7 @@ function hud() {
   }
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone, here2Ice = (me.d % LAP) / SEG;
   const slice = Math.floor(me.d / SEG) % N, world = track[slice].world;
-  if (state === 'race' && zoneNow && !me.star)
+  if (state === 'race' && zoneNow && !me.star && !me.surf)
     text({climb:'▲ SATURN CLIMB ▲', ring:"SATURN'S RINGS!", dive:'▼ DIVE! ▼', gas: (me.d % LAP) / SEG > gasAt + 55 && (me.d % LAP) / SEG < gasAt + 200 ? 'HIT THE RAMPS FOR A SLAM BOOST!' : 'JUPITER: HEAVY GRAVITY!', fork: me.branch < 0 ? 'PLUTO' : 'HAUMEA', loop: 'CERES: LOOP-DE-LOOP!', sun: (me.d % LAP) / SEG < sunIn ? 'INTO THE SUN!' : 'INSIDE THE SUN!', meteor:'⚠ METEOR SHOWER ⚠', ice: here2Ice < iceAt ? 'URANUS: WATCH THE ICE!' : 'NEPTUNE: DODGE THE ICE!', hop:'ASTEROID HOP!', kuiper:'KUIPER BELT: CORKSCREWS!', oort:'THE OORT CLOUD: DODGE THE COMETS'}[zoneNow], W/2, H * (zoneNow === 'loop' ? .18 : ['kuiper', 'oort', 'hop'].includes(zoneNow) ? .2 : .52), 24);
   else if (state === 'race' && !me.star && world && track[(slice - 60 + N) % N].world !== world) text(WORLDS[world].name, W/2, H * .2, 30);
   const toFork = forkAt - (me.d % LAP) / SEG;
@@ -1831,6 +1898,15 @@ function hud() {
     else if (soon(grouches)) text('THE GROUCH! DODGE HIM', W/2, H * .3, 24);
     if (me.shout) text('HEH HEH! YOUR BOOST IS MINE!', W/2, H * .4, 22);
     if (me.wobble) text('PEE-EW!', W/2, H * .2, 30);
+    const here = (me.d % LAP) / SEG;
+    if (inStretch(me.d, orcusAt, 200)) text('MIRROR WORLD: STEERING IS BACKWARDS!', W/2, H * .4, 20);
+    if (hoopAt - here > 0 && hoopAt - here < 80) text('JUMP THROUGH THE RING!', W/2, H * .4, 22);
+    if (me.cheer) text('RING BONUS!', W/2, H * .2, 30);
+    if (waves.some(q => q.at - here > 0 && q.at - here < 40)) text('WAVES! GO AROUND', W/2, H * .4, 24);
+    if (me.splash) text('SPLOOSH!', W/2, H * .2, 34);
+    if (inStretch(me.d, sednaAt, 200)) text('SEDNA: TIME SLOWS DOWN…', W/2, H * .4, 22);
+    if (!me.surf && surfAt - here > 0 && surfAt - here < 90) text('CATCH THE COMET AND SURF!', W/2, H * .4, 22);
+    if (me.surf) text('COWABUNGA!', W/2, H * .2, 34);
   }
   const ufoGap = Math.min(...saucers.map(a => (a - (me.d % LAP) / SEG + N) % N));
   if (state === 'race' && !me.ufo && ufoGap > 4 && ufoGap < 90) text('UFO! DODGE THE BEAM', W/2, H * .62, 24);
