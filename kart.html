@@ -1829,7 +1829,7 @@ function draw() {
   const pw = W * kartSize() * (1 - .15 * tip);
   if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
   const my = H - H * .05 - ((airAt(me.d) + popHeight(me)) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
-  if (me.surf) surfboard(W/2, my, pw);
+  if (me.surf) surfboard(W/2, my, pw * 1.9);
   if (!me.ufo && (!me.held || HELD - me.held >= THROW))
     tumble(W/2, my, pw, me.spin || me.held, () => kart(W/2, my - ((me.skid ? 0 : hop(me.spin)) + tossed(me)) * H * .25, pw, me.color,
        state === 'race' ? readInput().steer : 0, me.boost > 0 || !!me.star, 'santa', heavyAt(me.d)), me.skid);
