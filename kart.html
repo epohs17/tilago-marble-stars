@@ -269,7 +269,7 @@ const PAINT = {Green: '#39d353', Blue: '#2e9bff', Orange: '#ffa62b', Purple: '#c
 let myColor = load('color', 'Green'); if (!PAINT[myColor]) myColor = 'Green';
 const COLORS = ['#39d353', '#2e9bff', '#ffa62b', '#c77dff'], NAMES = ['Green', 'Blue', 'Orange', 'Purple'];
 let net = null;                                  // {peer, host, code, id, links, players: {id: kart}}
-let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0, heckle = 0;
+let me, rivals, state = 'ready', countdown = 0, clock = 0, place = 1, last = 0, heckle = 0, sky = 0;      // sky picks each race's star
 function lineUp() {
   me = {finish: 0, color: PAINT[myColor], cname: myColor, d: 0, x: 0, v: 0, boost: 0, cool: 0, armed: true, scrape: 0, sky: 0, lap: 1, kick: 0, spin: 0, safe: 0, held: 0, ufo: 0, fly: 0, branch: 0, pop: 0, shake: 0, star: 0, slide: 0, vx: 0, popIce: false, blur: 0, wobble: 0, puff: 0, clouds: [], shout: 0};
   rivals = [
@@ -280,6 +280,7 @@ function lineUp() {
   rivals.forEach(r => { if (r.color === me.color) r.color = PAINT.Green; });   // no twins
   clock = 0; place = 4;
   heckle = Math.floor(Math.random() * TAUNTS.length);   // each race starts somewhere new in the list
+  sky = Math.floor(Math.random() * 100000);
   rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; r.fly = 0; r.branch = 0; });
   gifts.forEach(q => q.hit = -1);
   candies.forEach(q => q.got = -1);
@@ -552,7 +553,7 @@ function join() {
         for (const id of Object.keys(net.players).map(Number)) if (!m.ids.includes(id)) dropPlayer(id);
         if (state !== 'race' && state !== 'count') { lineUp(); state = 'ready'; }
         netUI();
-      } else if (m.t === 'start') { LAPS = m.laps; $('laps').value = LAPS; begin(); heckle = m.heckle; }
+      } else if (m.t === 'start') { LAPS = m.laps; $('laps').value = LAPS; begin(); heckle = m.heckle; sky = m.sky; }
       else receive(m);
     });
     link.on('close', () => { if (net?.peer === peer) leave('The host left the game.'); });
@@ -629,10 +630,21 @@ function takeFork() {                             // lean left or right of the m
 
 // Makemake's shortcut: a small ring by one edge that drifts about. Hit it and you blast
 // through a star. Its colour and size change from race to race.
-const STARS = [['RED', '#ff5a36', '#ffb199'], ['BLUE', '#3fa9ff', '#d4f0ff'], ['WHITE', '#dfe8ff', '#ffffff'],
-  ['ORANGE', '#ff9a1f', '#ffe0a3'], ['PURPLE', '#b36bff', '#ead6ff']];
-const star = () => STARS[heckle % STARS.length];
-const starSize = () => .65 + ((heckle * 7) % 12) / 12 * .8;
+// Real kinds of star: name, colour, pale glow, smallest and biggest drawn size.
+// Sizes keep the real order but are squeezed to fit on screen.
+const STARS = [
+  ['WHITE DWARF',     '#dbe6ff', '#ffffff', .35, .45],
+  ['RED DWARF',       '#ff5a36', '#ffb199', .48, .62],
+  ['ORANGE DWARF',    '#ff9a3c', '#ffd2a1', .68, .8],
+  ['YELLOW DWARF',    '#ffd83a', '#fff6c2', .84, .96],
+  ['WHITE STAR',      '#cfdcff', '#ffffff', 1,   1.14],
+  ['BLUE GIANT',      '#4f9dff', '#d4ecff', 1.2, 1.35],
+  ['ORANGE GIANT',    '#ff8a1f', '#ffc98a', 1.3, 1.45],
+  ['BLUE SUPERGIANT', '#6f8cff', '#e4ebff', 1.48, 1.6],
+  ['RED SUPERGIANT',  '#e8321f', '#ff9a7a', 1.62, 1.75],
+];
+const star = () => STARS[sky % STARS.length];
+const starSize = () => { const [,,, low, high] = star(); return low + (high - low) * (Math.floor(sky / STARS.length) % 10) / 9; };
 const gateSide = () => heckle % 2 ? 1 : -1;
 const gateX = () => gateSide() * (.65 + .08 * Math.sin(clock * 1.6));
 function shortcut(dt) {
@@ -1556,8 +1568,8 @@ function draw() {
   });
   if (!me.star) add(ahead(gateAt * SEG), at => {
     const x = at.x + gateX() * at.w, y = at.y - at.w * .3, now = performance.now() / 1000;
-    [[.34, star()[1]], [.27, star()[2]], [.17, '#2a2150']].forEach(([k, color]) => disc(color, x, y, at.w * k));
-    for (let i = 0; i < 6; i++) disc('#fff', x + Math.cos(now * 4 + i) * at.w * .3, y + Math.sin(now * 4 + i) * at.w * .3, at.w * .025);
+    [[.34, star()[1]], [.27, star()[2]], [.17, '#2a2150']].forEach(([k, color]) => disc(color, x, y, at.w * k * (.7 + .35 * starSize())));
+    for (let i = 0; i < 6; i++) disc('#fff', x + Math.cos(now * 4 + i) * at.w * .3 * (.7 + .35 * starSize()), y + Math.sin(now * 4 + i) * at.w * .3 * (.7 + .35 * starSize()), at.w * .025);
   });
   for (const q of candies) {
     const rel = ahead(q.at * SEG), gap = rel / SEG;
@@ -1690,8 +1702,9 @@ function hud() {
   if (state === 'race' && toFork > 0 && toFork < 130) text('◀ PLUTO   PICK A ROAD   HAUMEA ▶', W/2, H * .52, 22);
   if (state === 'race' && jets.some(j => j.at - (me.d % LAP) / SEG > 0 && j.at - (me.d % LAP) / SEG < 45)) text('FIRE! STEER CLEAR', W/2, H * .62, 24);
   const toGate = gateAt - (me.d % LAP) / SEG;
-  if (state === 'race' && !me.star && toGate > 0 && toGate < 110) text(gateSide() > 0 ? 'STAR SHORTCUT: HIT THE RING ▶' : '◀ STAR SHORTCUT: HIT THE RING', W/2, H * .52, 22);
-  if (state === 'race' && me.star) text(`SUPER SPEED THROUGH A ${star()[0]} STAR!`, W/2, H * .2, 24);
+  if (state === 'race' && !me.star && toGate > 0 && toGate < 110) text(gateSide() > 0 ? 'STAR SHORTCUT: HIT THE RING ▶' : '◀ STAR SHORTCUT: HIT THE RING', W/2, H * .3, 22);
+  if (state === 'race' && !me.star && toGate > 0 && toGate < 110) text(`THROUGH ${/^[AO]/.test(star()[0]) ? 'AN' : 'A'} ${star()[0]}`, W/2, H * .39, 18);
+  if (state === 'race' && me.star) text(`SUPER SPEED THROUGH ${/^[AO]/.test(star()[0]) ? 'AN' : 'A'} ${star()[0]}!`, W/2, H * .2, 24);
   const toLoop = loopAt - (me.d % LAP) / SEG;
   if (state === 'race' && toLoop > 0 && toLoop < 90) text('LOOP AHEAD! HIT THE SPEED RAMPS', W/2, H * .18, 24);
   const soon = list => list.some(a => a - (me.d % LAP) / SEG > 0 && a - (me.d % LAP) / SEG < 90);
@@ -1768,7 +1781,7 @@ $('start').onclick = () => {
   if (net) { heckle = Math.floor(Math.random() * TAUNTS.length); }
   const pick = heckle;
   begin();
-  if (net) { heckle = pick; for (const l of Object.values(net.links)) l.send({t: 'start', laps: LAPS, heckle}); }
+  if (net) { heckle = pick; for (const l of Object.values(net.links)) l.send({t: 'start', laps: LAPS, heckle, sky}); }
 };
 $('color').innerHTML = Object.keys(PAINT).map(n => `<option value="${n}">${n} kart</option>`).join('');
 $('color').value = myColor;
