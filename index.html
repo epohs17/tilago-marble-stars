@@ -12,6 +12,8 @@
   button.alt{background:#343b73;color:#fff}
   #status{width:100%;text-align:center;font-size:14px;opacity:.85}
   canvas{flex:1;min-height:0;width:100%;display:block}
+  :fullscreen #status{display:none}
+  :fullscreen body{background:#14183a}
 </style>
 </head>
 <body>
@@ -21,6 +23,7 @@
   <button id="zero" class="alt">Zero</button>
   <button id="flipx" class="alt">Flip ↔</button>
   <button id="flipy" class="alt">Flip ↕</button>
+  <button id="tv" class="alt">TV mode</button>
   <div id="status">Not connected. You can drag on the screen to try the game.</div>
 </div>
 <canvas id="c"></canvas>
@@ -51,8 +54,9 @@ function resize() {
   if (!playing) { marble = {x:W/2, y:H/2, vx:0, vy:0}; }
   placeStar();
 }
+const size = () => Math.max(1, Math.min(W, H) / 360);
 function placeStar() {
-  const m = 45;
+  const m = 45 * size();
   for (let i = 0; i < 30; i++) {
     star = {x: m + Math.random() * Math.max(1, W - 2*m), y: m + Math.random() * Math.max(1, H - 2*m)};
     if (Math.hypot(star.x - marble.x, star.y - marble.y) > Math.min(W, H) * .35) break;
@@ -137,7 +141,7 @@ function frame(t) {
   const k = 1 - Math.exp(-dt * 12);                     // smooth out jitter
   tilt.x += (want.x - tilt.x) * k; tilt.y += (want.y - tilt.y) * k;
 
-  const r = 22, accel = Math.min(W, H) * 2.4;
+  const u = size(), r = 22 * u, accel = Math.min(W, H) * 2.4;
   marble.vx = (marble.vx + tilt.x * accel * dt) * Math.exp(-dt * 2);
   marble.vy = (marble.vy + tilt.y * accel * dt) * Math.exp(-dt * 2);
   marble.x += marble.vx * dt; marble.y += marble.vy * dt;
@@ -148,7 +152,7 @@ function frame(t) {
 
   if (playing) {
     left -= dt;
-    if (Math.hypot(marble.x - star.x, marble.y - star.y) < r + 22) {
+    if (Math.hypot(marble.x - star.x, marble.y - star.y) < r + 22 * u) {
       score++; beep(880); placeStar();
     }
     if (left <= 0) {
@@ -165,23 +169,33 @@ function draw(r) {
   g.strokeStyle = '#4b54a8'; g.lineWidth = 6; g.strokeRect(3, 3, W - 6, H - 6);
   g.fillStyle = '#ffd23f'; g.beginPath();
   for (let i = 0; i < 10; i++) {
-    const a = -Math.PI/2 + i * Math.PI/5, d = i % 2 ? 11 : 26;
+    const a = -Math.PI/2 + i * Math.PI/5, d = (i % 2 ? 11 : 26) * size();
     g.lineTo(star.x + d * Math.cos(a), star.y + d * Math.sin(a));
   }
   g.fill();
-  const shine = g.createRadialGradient(marble.x - 7, marble.y - 7, 2, marble.x, marble.y, r);
+  const shine = g.createRadialGradient(marble.x - r/3, marble.y - r/3, 2, marble.x, marble.y, r);
   shine.addColorStop(0, '#fff'); shine.addColorStop(1, '#2ec4ff');
   g.fillStyle = shine; g.beginPath(); g.arc(marble.x, marble.y, r, 0, 7); g.fill();
 
-  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '700 22px system-ui';
-  g.fillText(`Stars ${score}    Time ${Math.ceil(left)}    Best ${best}`, W/2, 34);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = `700 ${22 * size()}px system-ui`;
+  g.fillText(`Stars ${score}    Time ${Math.ceil(left)}    Best ${best}`, W/2, 34 * size());
   if (!playing) {
-    g.font = '700 28px system-ui';
-    g.fillText(score || left ? 'Tap Play' : 'Tap Play to start', W/2, H/2 - 60);
+    g.font = `700 ${28 * size()}px system-ui`;
+    g.fillText(score || left ? 'Tap Play' : 'Tap Play to start', W/2, H/2 - 60 * size());
   }
 }
 
 $('connect').onclick = connect;
+$('tv').onclick = async () => {
+  try {
+    if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    await document.documentElement.requestFullscreen();
+    await screen.orientation.lock('landscape');
+  } catch {}
+};
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && device?.gatt?.connected) navigator.wakeLock?.request('screen').catch(() => {});
+});
 $('start').onclick = startGame;
 $('zero').onclick = () => { if (raw) { zero = angles(raw); $('status').textContent = 'Zeroed.'; } };
 $('flipx').onclick = () => { flip.x *= -1; save('flip', flip); };
