@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Marble Stars</title>
+<style>
+  html,body{margin:0;height:100%;background:#14183a;color:#fff;font:16px system-ui,sans-serif;overflow:hidden;touch-action:none}
+  body{display:flex;flex-direction:column;height:100dvh}
+  #bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:8px}
+  button{font:600 16px system-ui,sans-serif;border:0;border-radius:10px;padding:10px 14px;background:#ffd23f;color:#14183a}
+  button.alt{background:#343b73;color:#fff}
+  #status{width:100%;text-align:center;font-size:14px;opacity:.85}
+  canvas{flex:1;min-height:0;width:100%;display:block}
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="connect">Connect board</button>
+  <button id="start">Play</button>
+  <button id="zero" class="alt">Zero</button>
+  <button id="flipx" class="alt">Flip ↔</button>
+  <button id="flipy" class="alt">Flip ↕</button>
+  <div id="status">Not connected. You can drag on the screen to try the game.</div>
+</div>
+<canvas id="c"></canvas>
+<script>
+const SERVICE = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+const MOTION  = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
+const BATTERY = 'beb5483e-36e1-4688-b7f5-ea07361b26a9';
+const ROUND = 60;
+
+const $ = id => document.getElementById(id);
+const canvas = $('c'), g = canvas.getContext('2d');
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+let W = 0, H = 0;
+let raw = null, zero = null, tilt = {x:0, y:0}, drag = null;
+let flip = load('flip', {x:1, y:1});
+let best = load('best', 0);
+let marble = {x:0, y:0, vx:0, vy:0}, star = {x:0, y:0};
+let score = 0, left = 0, playing = false, last = 0;
+let audio = null, device = null;
+
+function resize() {
+  const d = devicePixelRatio || 1;
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = W * d; canvas.height = H * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+  if (!playing) { marble = {x:W/2, y:H/2, vx:0, vy:0}; }
+  placeStar();
+}
+function placeStar() {
+  const m = 45;
+  for (let i = 0; i < 30; i++) {
+    star = {x: m + Math.random() * Math.max(1, W - 2*m), y: m + Math.random() * Math.max(1, H - 2*m)};
+    if (Math.hypot(star.x - marble.x, star.y - marble.y) > Math.min(W, H) * .35) break;
+  }
+}
+function beep(freq, dur = .15) {
+  if (!audio) return;
+  const o = audio.createOscillator(), v = audio.createGain();
+  o.frequency.value = freq; v.gain.value = .15;
+  v.gain.exponentialRampToValueAtTime(.001, audio.currentTime + dur);
+  o.connect(v).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + dur);
+}
+
+// Each packet: six signed 16-bit numbers, high byte first.
+// [0] left(+)/right(-)  [1] up/down  [2] forward(+)/back(-)  [3..5] rotation (unused)
+function onMotion(e) {
+  const v = e.target.value;
+  if (v.byteLength < 12) return;
+  raw = {x: v.getInt16(0), up: v.getInt16(2), z: v.getInt16(4)};
+  if (!zero) zero = angles(raw);
+}
+const angles = r => ({x: Math.atan2(r.x, r.up), y: Math.atan2(r.z, r.up)});
+
+async function connect() {
+  if (!navigator.bluetooth) {
+    $('status').textContent = 'No Bluetooth here. Open this page in Chrome on Android, from an https address.';
+    return;
+  }
+  try {
+    $('status').textContent = 'Looking for the board…';
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{namePrefix: 'TILTAGO'}], optionalServices: [SERVICE]
+    });
+    device.addEventListener('gattserverdisconnected', () => {
+      raw = null; zero = null; playing = false;
+      $('status').textContent = 'Board disconnected. Tap Connect board again.';
+    });
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const motion = await service.getCharacteristic(MOTION);
+    zero = null;
+    motion.addEventListener('characteristicvaluechanged', onMotion);
+    await motion.startNotifications();
+    let battery = '';
+    try {
+      const b = await (await service.getCharacteristic(BATTERY)).readValue();
+      battery = ` Battery ${b.getUint8(0)}%.`;
+    } catch {}
+    $('status').textContent = 'Connected.' + battery + ' Hold the board level and tap Zero.';
+    try { await navigator.wakeLock.request('screen'); } catch {}
+  } catch (err) {
+    device?.gatt?.disconnect();
+    $('status').textContent = 'Could not connect: ' + err.message;
+  }
+}
+
+function startGame() {
+  audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume();
+  marble = {x:W/2, y:H/2, vx:0, vy:0};
+  score = 0; left = ROUND; playing = true; placeStar();
+}
+
+function readTilt() {
+  if (raw && zero) {
+    const a = angles(raw), full = 25 * Math.PI / 180;   // 25° = full speed
+    const clamp = n => Math.max(-1, Math.min(1, n));
+    // Screen x grows rightward and y grows downward, so both signs are reversed.
+    return {x: -clamp((a.x - zero.x) / full) * flip.x, y: -clamp((a.y - zero.y) / full) * flip.y};
+  }
+  if (drag) {
+    const clamp = n => Math.max(-1, Math.min(1, n / 80));
+    return {x: clamp(drag.x - marble.x), y: clamp(drag.y - marble.y)};
+  }
+  return {x:0, y:0};
+}
+
+function frame(t) {
+  const dt = Math.min(.05, (t - last) / 1000 || 0); last = t;
+  const want = readTilt();
+  const k = 1 - Math.exp(-dt * 12);                     // smooth out jitter
+  tilt.x += (want.x - tilt.x) * k; tilt.y += (want.y - tilt.y) * k;
+
+  const r = 22, accel = Math.min(W, H) * 2.4;
+  marble.vx = (marble.vx + tilt.x * accel * dt) * Math.exp(-dt * 2);
+  marble.vy = (marble.vy + tilt.y * accel * dt) * Math.exp(-dt * 2);
+  marble.x += marble.vx * dt; marble.y += marble.vy * dt;
+  if (marble.x < r)     { marble.x = r;     marble.vx *= -.5; }
+  if (marble.x > W - r) { marble.x = W - r; marble.vx *= -.5; }
+  if (marble.y < r)     { marble.y = r;     marble.vy *= -.5; }
+  if (marble.y > H - r) { marble.y = H - r; marble.vy *= -.5; }
+
+  if (playing) {
+    left -= dt;
+    if (Math.hypot(marble.x - star.x, marble.y - star.y) < r + 22) {
+      score++; beep(880); placeStar();
+    }
+    if (left <= 0) {
+      playing = false; left = 0; beep(330, .6);
+      if (score > best) { best = score; save('best', best); }
+    }
+  }
+  draw(r);
+  requestAnimationFrame(frame);
+}
+
+function draw(r) {
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = '#4b54a8'; g.lineWidth = 6; g.strokeRect(3, 3, W - 6, H - 6);
+  g.fillStyle = '#ffd23f'; g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI/2 + i * Math.PI/5, d = i % 2 ? 11 : 26;
+    g.lineTo(star.x + d * Math.cos(a), star.y + d * Math.sin(a));
+  }
+  g.fill();
+  const shine = g.createRadialGradient(marble.x - 7, marble.y - 7, 2, marble.x, marble.y, r);
+  shine.addColorStop(0, '#fff'); shine.addColorStop(1, '#2ec4ff');
+  g.fillStyle = shine; g.beginPath(); g.arc(marble.x, marble.y, r, 0, 7); g.fill();
+
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '700 22px system-ui';
+  g.fillText(`Stars ${score}    Time ${Math.ceil(left)}    Best ${best}`, W/2, 34);
+  if (!playing) {
+    g.font = '700 28px system-ui';
+    g.fillText(score || left ? 'Tap Play' : 'Tap Play to start', W/2, H/2 - 60);
+  }
+}
+
+$('connect').onclick = connect;
+$('start').onclick = startGame;
+$('zero').onclick = () => { if (raw) { zero = angles(raw); $('status').textContent = 'Zeroed.'; } };
+$('flipx').onclick = () => { flip.x *= -1; save('flip', flip); };
+$('flipy').onclick = () => { flip.y *= -1; save('flip', flip); };
+const point = e => { const b = canvas.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top}; };
+canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); drag = point(e); };
+canvas.onpointermove = e => { if (drag) drag = point(e); };
+canvas.onpointerup = canvas.onpointercancel = () => drag = null;
+new ResizeObserver(resize).observe(canvas);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
