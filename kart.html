@@ -129,6 +129,8 @@ stretch(90, 0);
 const mkAt = stretch(560, 0), mkEnd = track.length;
 const gateAt = mkAt + 120;                       // the way into the star shortcut
 for (let i = loopAt; i < loopEnd; i++) track[i].zone = 'loop';
+for (const from of [loopAt - 90, loopAt - 40])
+  for (let i = 0; i < 12; i++) track[from + i].speed = i + 1;
 const sunAt = stretch(340, 0), sunIn = sunAt + 180;   // ...and drives into the Sun
 // Shape of the split at a spot on the track: each road's centre (c) and half-width (w).
 function forkShape(pos) {
@@ -689,6 +691,10 @@ function update(dt) {
     if (!r.safe && !r.fly && struck(r.d, r.x)) { r.spin = 1.3; r.safe = 2.5; r.v *= .6; }
     if (!r.safe && !r.fly && onIce(r)) { r.spin = 1.3; r.skid = true; r.safe = 2.5; r.v *= .65; }
   }
+  if (seg.speed && !me.fly) {
+    if (me.boost < 1) sfx.boost();
+    me.boost = Math.max(me.boost, 2);
+  }
   if (!flying && !me.fly && seg.pad !== null && Math.abs(me.x - seg.pad) < .38) {
     if (me.boost < 1) sfx.boost();
     me.boost = Math.max(me.boost, 1.4);
@@ -911,38 +917,78 @@ function sunView(here, horizon) {
     face(k % 2 ? '#ff7b00' : '#ffd23f', [[x - W * .05, horizon], [x + Math.sin(now * 4 + k) * 12, horizon - tall], [x + W * .05, horizon]]);
   }
 }
-// The loop-de-loop is seen from the side, like a stunt camera.
-function loopView() {
-  const horizon = H * .84, R = H * .31, cx = W / 2, cy = horizon - R;
-  worldView(WORLDS.ceres, horizon);
-  const where = a => {                              // a: 0 to 1 through the loop section
-    if (a < .15) return {x: cx - W * .55 * (1 - a / .15) - R * .25, y: horizon, turn: 0};
-    if (a > .85) return {x: cx + R * .25 + W * .55 * (a - .85) / .15, y: horizon, turn: 0};
-    const k = (a - .15) / .7, t = k * Math.PI * 2;
-    return {x: cx + Math.sin(t) * R + (k - .5) * R * .5, y: cy + Math.cos(t) * R, turn: -t};
-  };
-  for (const [wide, color] of [[20, '#eef2ff'], [13, '#525878'], [2, '#cfd4f0']]) {
-    g.strokeStyle = color; g.lineWidth = wide; g.lineJoin = 'round'; g.beginPath();
-    for (let i = 0; i <= 90; i++) { const q = where(i / 90); g.lineTo(q.x, q.y + 6); }
-    g.stroke();
-  }
-  const size = H * .065;
-  for (const r of [...rivals, me]) {
-    const a = ((r.d % LAP) / SEG - loopAt) / (loopEnd - loopAt);
-    if (a < 0 || a > 1 || otherRoute(r)) continue;
-    const q = where(a);
-    g.save(); g.translate(q.x, q.y); g.rotate(q.turn);
-    sideKart(size * (r === me ? 1 : .8), r.color, r === me || r.remote);
-    g.restore();
-  }
+// Chevrons that light up in turn, painted across one slice of road.
+function speedRamp(n, x1, y1, w1, x2, y2, w2) {
+  const lit = (n - Math.floor(performance.now() / 80)) % 4 === 0;
+  const color = lit ? '#fff' : n % 4 < 2 ? '#ffd23f' : '#ff7b00';
+  face(color, [[x1 - w1 * .92, y1], [x1, y1], [x2, y2], [x2 - w2 * .92, y2]]);
+  face(color, [[x1, y1], [x1 + w1 * .92, y1], [x2 + w2 * .92, y2], [x2, y2]]);
 }
-// A kart seen from the side, wheels at (0, 0), facing right.
-function sideKart(s, color, santa) {
-  face(color, [[-1.3 * s, -.35 * s], [1.4 * s, -.35 * s], [1.1 * s, -.8 * s], [-.2 * s, -.8 * s], [-1.3 * s, -.95 * s]]);
-  disc('#eef2ff', -.35 * s, -1.05 * s, .35 * s); disc('#eef2ff', -.3 * s, -1.55 * s, .38 * s); disc(color, -.2 * s, -1.55 * s, .24 * s);
-  face(santa ? '#e3263a' : '#1f9d4c', [[-.65 * s, -1.78 * s], [-.95 * s, -2.3 * s], [.05 * s, -1.85 * s]]);
-  disc(santa ? '#fff' : '#ffd23f', -.95 * s, -2.3 * s, .14 * s);
-  for (const x of [-.8, .85]) { disc('#15151f', x * s, -.32 * s, .38 * s); disc('#8b90b5', x * s, -.32 * s, .15 * s); }
+// The loop-de-loop. Same chase camera as everywhere else, following the road up and over.
+const loopStart = loopAt * SEG, loopLen = (loopEnd - loopAt) * SEG, loopR = loopLen / (2 * Math.PI), SHIFT = 5200;
+const nearLoop = () => { const u = me.d % LAP - CAMH * DEPTH - loopStart; return u > -128 * SEG && u < loopLen; };
+// Where the road is, `u` along it from the foot of the loop.
+function path(u) {
+  const k = clamp(u / loopLen, 0, 1), turn = k * 2 * Math.PI;
+  const x = SHIFT * k * k * (3 - 2 * k);           // drifts sideways so the way out misses the way in
+  if (u <= 0) return {x, y: 0, z: u, turn: 0};
+  if (u >= loopLen) return {x, y: 0, z: u - loopLen, turn: 0};
+  return {x, y: loopR * (1 - Math.cos(turn)), z: loopR * Math.sin(turn), turn};
+}
+function loopScene() {
+  const mine = me.d % LAP - loopStart, from = mine - CAMH * DEPTH, eye = path(from);
+  const sin = Math.sin(eye.turn), cos = Math.cos(eye.turn);
+  const cam = {x: eye.x + me.x * ROAD, y: eye.y + CAMH * cos, z: eye.z - CAMH * sin};
+  const see = (x, y, z) => {                        // a point in the world to a spot on screen
+    const dy = y - cam.y, dz = z - cam.z, depth = dz * cos + dy * sin, k = DEPTH / depth;
+    return {depth, x: W/2 + k * (x - cam.x) * W/2, y: H/2 - k * (dy * cos - dz * sin) * H/2, w: k * ROAD * W/2, up: k * H/2};
+  };
+
+  // sky and ground tip over as the camera does, so the ground is overhead at the top
+  const upside = cos < 0, level = clamp(H/2 + DEPTH * H/2 * Math.tan(eye.turn), -H, 2 * H);
+  const land = WORLDS[worldOf(Math.floor(me.d / SEG) % N) || 'ceres'];
+  g.save();
+  if (upside) { g.translate(0, H); g.scale(1, -1); }
+  worldView(land, upside ? H - level : level);
+  g.restore();
+
+  const things = [], first = Math.floor(from / SEG);
+  for (let n = 0; n < 320; n++) {
+    const u = (first + n) * SEG, i = ((loopAt + first + n) % N + N) % N, s = track[i];
+    const p = path(u), q = path(u + SEG), a = see(p.x, p.y, p.z), b = see(q.x, q.y, q.z);
+    if (a.depth < 200 || b.depth < 200 || a.depth > DRAW * SEG) continue;
+    const band = Math.floor(i / 4) % 2, flat = !eye.turn && (u + SEG <= 0 || u >= loopLen);
+    const world = WORLDS[worldOf(i) || 'ceres'];
+    const rail = (pt, at, side) => see(pt.x + side * ROAD * 1.1, pt.y + 300 * Math.cos(at.turn), pt.z - 300 * Math.sin(at.turn));
+    things.push({depth: (a.depth + b.depth) / 2, paint: () => {
+      if (flat && a.y > b.y) { g.fillStyle = world.ground[band]; g.fillRect(0, b.y, W, a.y - b.y + 1); }
+      quad(band ? '#ff4d6d' : '#eef2ff', a.x, a.y, a.w * 1.1, b.x, b.y, b.w * 1.1);
+      quad(band ? '#4a4f6e' : '#525878', a.x, a.y, a.w, b.x, b.y, b.w);
+      if (!band) quad('#cfd4f0', a.x, a.y, a.w * .02, b.x, b.y, b.w * .02);
+      if (s.speed) speedRamp(s.speed, a.x, a.y, a.w, b.x, b.y, b.w);
+      for (const side of [-1, 1]) {
+        const c = rail(p, p, side), d = rail(q, q, side);
+        if (c.depth < 200 || d.depth < 200) continue;
+        face(band ? '#ff4d6d' : '#eef2ff', [[a.x + side * a.w * 1.1, a.y], [b.x + side * b.w * 1.1, b.y], [d.x, d.y], [c.x, c.y]]);
+      }
+    }});
+  }
+  for (const r of rivals) {
+    const u = mine + ((r.d - me.d) % LAP + LAP + LAP/2) % LAP - LAP/2, p = path(u);
+    const at = see(p.x + r.x * ROAD, p.y, p.z);
+    if (at.depth < 500 || at.depth > DRAW * SEG || otherRoute(r)) continue;
+    things.push({depth: at.depth - SEG, paint: () => {
+      const w = at.w * kartSize(), over = Math.cos(p.turn - eye.turn) < 0;
+      g.save(); g.translate(at.x, at.y); if (over) g.scale(1, -1);
+      kart(0, 0, w, r.color, 0, r.boost > 0, r.remote ? 'santa' : 'elf');
+      g.restore();
+    }});
+  }
+  things.sort((p, q) => q.depth - p.depth).forEach(o => o.paint());
+
+  const pw = W * kartSize(), my = H - H * .05;
+  kart(W/2, my, pw, me.color, state === 'race' ? readInput().steer : 0, me.boost > 0, 'santa');
+  hud();
 }
 // Deep inside the shortcut star.
 function starView(horizon) {
@@ -1122,7 +1168,7 @@ function boulder(i, t, a, b, deck) {
 }
 function draw() {
   g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
-  if (track[Math.floor(me.d / SEG) % N].zone === 'loop') { loopView(); hud(); return; }
+  if (nearLoop()) { loopScene(); return; }
   g.save();                                        // a hard landing rattles the screen
   if (me.shake) g.translate(Math.sin(me.shake * 90) * me.shake * 18, Math.cos(me.shake * 70) * me.shake * 26);
   const tip = tiltAt(me.d), horizon = H * (.5 - .4 * tip), zoneNow = track[Math.floor(me.d / SEG) % N].zone;
@@ -1224,6 +1270,7 @@ function draw() {
       face('#b02a1e', [[r(a), a.y], [r(b), b.y], [r(b), yb], [r(a), ya]]);
       face(i % 4 < 2 ? '#ffd23f' : '#ff4d2e', [[l(a), ya], [r(a), ya], [r(b), yb], [l(b), yb]]);
     }
+    if (s.speed) speedRamp(s.speed, a.x, a.y, a.w, b.x, b.y, b.w);
     if (s.pad !== null)
       quad(i % 3 ? '#ffd23f' : '#ff7b00', a.x + s.pad * a.w, deck.a.y, a.w * .28, b.x + s.pad * b.w, deck.b.y, b.w * .28);
 
@@ -1348,10 +1395,6 @@ function draw() {
     [[.24, star()[1]], [.18, star()[2]], [.11, '#2a2150']].forEach(([k, color]) => disc(color, x, y, at.w * k));
     for (let i = 0; i < 6; i++) disc('#fff', x + Math.cos(now * 4 + i) * at.w * .21, y + Math.sin(now * 4 + i) * at.w * .21, at.w * .025);
   });
-  add(ahead(loopAt * SEG), at => {
-    g.strokeStyle = '#eef2ff'; g.lineWidth = at.w * .22; g.beginPath(); g.arc(at.x, at.y - at.w * 1.5, at.w * 1.5, 0, 7); g.stroke();
-    g.strokeStyle = '#525878'; g.lineWidth = at.w * .13; g.beginPath(); g.arc(at.x, at.y - at.w * 1.5, at.w * 1.5, 0, 7); g.stroke();
-  });
   jets.forEach(j => add(ahead(j.at * SEG), at => {
     const root = at.x + j.side * 1.2 * at.w, now = performance.now() / 1000;
     disc('#5a1d0c', root, at.y - at.up * 250, at.w * .16);
@@ -1438,7 +1481,7 @@ function hud() {
   if (state === 'race' && !me.star && toGate > 0 && toGate < 110) text(gateSide() > 0 ? 'STAR SHORTCUT: HIT THE RING ▶' : '◀ STAR SHORTCUT: HIT THE RING', W/2, H * .52, 22);
   if (state === 'race' && me.star) text(`SHORTCUT THROUGH A ${star()[0]} STAR!`, W/2, H * .2, 24);
   const toLoop = loopAt - (me.d % LAP) / SEG;
-  if (state === 'race' && toLoop > 0 && toLoop < 90) text('LOOP AHEAD!', W/2, H * .52, 28);
+  if (state === 'race' && toLoop > 0 && toLoop < 90) text('LOOP AHEAD! HIT THE SPEED RAMPS', W/2, H * .18, 24);
   const ufoGap = Math.min(...saucers.map(a => (a - (me.d % LAP) / SEG + N) % N));
   if (state === 'race' && !me.ufo && ufoGap > 4 && ufoGap < 90) text('UFO! DODGE THE BEAM', W/2, H * .62, 24);
   const here2 = (me.d % LAP) / SEG;
